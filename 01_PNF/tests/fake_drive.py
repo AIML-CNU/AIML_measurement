@@ -2,14 +2,14 @@
 """fake_drive.py : FASTECH Ezi-SERVO2 Plus-E 세 축 가짜 드라이브 (하드웨어 없이 모터 코드 시험).
 
 사용:
-    mc = importlib.import_module("00_motion_common")
+    mc = importlib.import_module("00_motion_common_pnf")
     sim = fake_drive.install(mc, extra_modules=(...), start_mm={"z": 60}, faults=[...])
     scan = importlib.import_module("02_xy_scan")   # 반드시 install 뒤에
     sim.attach(scan)                               # FAS_* 막기 + 가상 시계
     with fake_drive.answer_input("y", sim.prompts):
         scan.session()
 
-install() 은 먼저 00_motion_common 과 sys.modules 의 모든 모듈에서 이름이 FAS_ 로 시작하는 것(과
+install() 은 먼저 00_motion_common_pnf 과 sys.modules 의 모든 모듈에서 이름이 FAS_ 로 시작하는 것(과
 EziMOTIONPlusE_dll)을 RuntimeError("real FAS call blocked: <name>") 를 내는 stub 으로 바꾼 뒤,
 흉내 내는 함수만 가짜로 다시 넣는다. 흉내 내지 않은 FAS 함수(예: FAS_SaveAllParameters)는 DLL 에
 닿지 않고 바로 실패한다. 파라미터 쓰기(FAS_SetParameter)는 RAM 만 바꾸고, FAS_MoveOriginSingleAxis 는
@@ -497,7 +497,7 @@ class Sim:
             "OUT_ALARM": getattr(mc, "SERVO2_OUT_BITMASK_ALARM", 4),
             "OUT_MOVING": getattr(mc, "SERVO2_OUT_BITMASK_MOVING", 8)}
         # 가짜 기계의 리미트·원점 센서 자리 = 01 이 잰 기록 (02·99 는 이 파일을 읽지 않고 제원만 씀)
-        self.limits_file = limits_file or os.path.join(os.path.dirname(os.path.abspath(mc.__file__)),
+        self.limits_file = limits_file or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                        "axis_limits.json")
         with open(self.limits_file, encoding="utf-8") as f:
             data = json.load(f)

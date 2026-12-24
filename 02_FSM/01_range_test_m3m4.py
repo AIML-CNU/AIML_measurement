@@ -14,9 +14,9 @@
 #   3. 직선 맞춤으로 pulse/deg, 감속비, CW 방향, CW/CCW 차이 출력 -> rotary_scale.json 저장.
 #   4. 시작 위치로 복귀.
 #
-# [실행]  (00_Test 폴더에서)
-#   ..\..\.venv\Scripts\python.exe 01_range_test_m3m4.py        (M3 다음 M4)
-#   ..\..\.venv\Scripts\python.exe 01_range_test_m3m4.py M3     (한 축만)
+# [실행]  (02_FSM 폴더에서)
+#   ..\.venv\Scripts\python.exe 01_range_test_m3m4.py        (M3 다음 M4)
+#   ..\.venv\Scripts\python.exe 01_range_test_m3m4.py M3     (한 축만)
 #
 # ##################  경고 (반드시 읽어주세요)  ####################
 # - 혼이 시작 위치에서 양쪽으로 약 HALF_DEG + 3 도 돕니다. RF 케이블이 그만큼 돌아도 당기지 않는지 확인하세요.

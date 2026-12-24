@@ -6,11 +6,9 @@ __pycache__/
 # FASTECH 배포물 (재배포 허락을 확인하지 못함). 넣는 방법은 00_Common/fastech/README.md
 00_Common/fastech/*
 !00_Common/fastech/README.md
-01_PNF/00_Origin/
 *.dll
 
 # R&S 설명서
-00_VNA/
 *.pdf
 
 # 장비 상태 기록 (예전 좌표가 되살아나면 위험) 과 스캔·측정 데이터

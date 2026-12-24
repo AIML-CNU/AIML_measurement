@@ -5,8 +5,8 @@
 import sys, os, io, json, time, struct, importlib, contextlib, tempfile, threading, _thread
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MOD = os.path.join(os.path.dirname(HERE), "01_Modified")
-COMMON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_zna_common
+MOD = os.path.dirname(HERE)
+COMMON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_motion_common_pnf, 00_zna_common
 sys.path[:0] = [MOD, COMMON]
 import RsInstrument      # .venv 의 것
 print("python", sys.executable, "| RsInstrument", RsInstrument.__version__, RsInstrument.__file__)
@@ -309,11 +309,16 @@ check("close after Ctrl+C restores", FakeRM.last.cont is True and FakeRM.last.fm
 # ---------- 02_xy_scan ----------
 scan = importlib.import_module("02_xy_scan")
 check("02 looks for the shared modules in 00_Common", os.path.normcase(scan.COMMON_DIR) == os.path.normcase(COMMON))
-check("02 uses the same 00_zna_common / 00_motion_common objects",
-      scan.vna is vna and scan.mc is sys.modules["00_motion_common"]
+check("02 uses the same 00_zna_common / 00_motion_common_pnf objects",
+      scan.vna is vna and scan.mc is sys.modules["00_motion_common_pnf"]
       and scan.S is scan.mc.S and scan.BOARD_ID is scan.mc.BOARD_ID and scan.PULSE_PER_MM == 2000)
+srcs = [n for n in os.listdir(MOD) if n.endswith(".py")]
+check("PNF code uses only the PNF motion module, kept once in 00_Common",
+      os.path.normcase(os.path.dirname(os.path.abspath(scan.mc.__file__))) == os.path.normcase(COMMON)
+      and len(srcs) >= 4 and not any(n.startswith(("00_motion_common", "00_zna_common")) for n in srcs)
+      and not any("00_motion_common_fsm" in open(os.path.join(MOD, n), encoding="utf-8").read() for n in srcs))
 tr = importlib.import_module("01_travel_range_test")
-check("01 binds 00_motion_common names",
+check("01 binds 00_motion_common_pnf names",
       tr.mc is scan.mc and tr.CW == 1 and tr.CCW == 0 and tr.S is tr.mc.S and tr.LIMIT_MASK == tr.mc.LIMIT_MASK
       and os.path.basename(tr.LIMITS_FILE) == "axis_limits.json" and not tr.check_settings())
 tmp = tempfile.mkdtemp(prefix="pnf_zna_")     # 시험 기록은 임시 폴더에만

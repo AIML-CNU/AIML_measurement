@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 #####################################################################
-# 00_rotary_common.py : 회전축 pulse/deg 측정 공용 함수 (00_Test 에만 있음)
+# 00_rotary_common.py : 회전축 pulse/deg 측정 공용 함수 (FSM 에만 있음)
 #
 # 01_range_test_m3m4.py 와 01_range_test_m5.py 가 씁니다. 이 파일만 실행하면 아무 일도 하지 않습니다.
-# 이동·정지는 00_motion_common.run_group 을 그대로 씁니다 (이상이 생기면 감속 정지).
+# 이동·정지는 00_motion_common_fsm.run_group 을 그대로 씁니다 (이상이 생기면 감속 정지).
 #
 # [환산값을 모르는 상태에서 움직이는 방법]
 #   probe  : PROBE_START_PULSE 만 움직이고 사용자가 돌아간 각도를 입력. 2 도(PROBE_OK_DEG) 미만이면 5 배로 늘림.
@@ -27,12 +27,12 @@ import datetime
 from importlib import import_module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FSM_DIR = os.path.dirname(HERE)          # 00_motion_common.py 가 있는 폴더 (02_FSM)
-for _p in (FSM_DIR, HERE):
+COMMON_DIR = os.path.join(os.path.dirname(HERE), "00_Common")     # 00_motion_common_fsm.py 가 있는 공용 폴더
+for _p in (COMMON_DIR, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-mc = import_module("00_motion_common")
+mc = import_module("00_motion_common_fsm")
 S = mc.S
 SCALE_FILE = os.path.join(HERE, "rotary_scale.json")     # 측정 결과 기록 (축마다 최근 1 회)
 
@@ -281,7 +281,7 @@ def report(axis: str, r: dict, sign: int, view: str):
     with open(SCALE_FILE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(SCALE_FILE + ".tmp", SCALE_FILE)
-    print(f"  저장: {SCALE_FILE} (00_motion_common.py 의 PULSE_PER_UNIT 은 바꾸지 않음)")
+    print(f"  저장: {SCALE_FILE} (00_motion_common_fsm.py 의 PULSE_PER_UNIT 은 바꾸지 않음)")
 
 
 # ------------------------- 실행 틀 -------------------------

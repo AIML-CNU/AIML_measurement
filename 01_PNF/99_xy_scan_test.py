@@ -2,8 +2,10 @@
 #####################################################################
 # 99_xy_scan_test.py : 02_xy_scan 의 이동 시험 (VNA 없음, 스캔 기록 파일 없음)
 #
-# 02_xy_scan.py 의 이동 코드(사전 확인 precheck, 범위 check_range·prepare, 이동 move, 위치 확인 check_point,
-# 대기 park)를 그대로 불러 VNA 없이 이동만 짧게 해 보고, 점마다 위치 오차와 걸린 시간을 화면에 보여 줍니다.
+# 동작 방식은 02_xy_scan.py 와 같습니다. 02 의 이동 코드(사전 확인 precheck, 범위 check_range·prepare,
+# 시작 자리 go_to_first, 점 사이 이동·대기·위치 확인 visit_points, 대기 park)를 그대로 불러 씁니다.
+# 02 와 다른 것은 VNA 를 쓰지 않는 것과, 이동이 원활한지 보려고 점 수가 적은 격자를 돌며 점마다 위치 오차와
+# 걸린 시간을 화면에 보여 주는 것입니다.
 # 속도·가감속·SETTLE_S·POS_TOL_MM·MARGIN_MM·Z_SAFE_MM·Z_POS_MM·STEP_MM·PARK_MM·범위 탐색 설정은 02 의 값을
 # 그대로 씁니다 (02 를 고치면 이 시험도 따라갑니다). 범위 기록(02 의 scan_range.json)도 02 와 같이 쓰고 남깁니다.
 #
@@ -12,16 +14,15 @@
 #   1. #25 회전 방향 맞춤(y 만, RAM 에만) -> 서보 ON -> 범위 (02 와 같음): 기록을 쓸 수 있으면 z 만 Z_SAFE_MM 으로, 아니면 범위 탐색
 #      (원점 검색 -> 리미트 탐색, 끝나면 z 는 Z_SAFE_MM).
 #   2. 작은 격자: 02 격자 중심(이번 범위의 중점)에 TEST_N x TEST_N 격자를 TEST_STEP_MM 간격
-#      (None 이면 02 의 STEP_MM). 첫 점까지는 x·y 동시 (02 의 TRAVEL 속도), 그다음 02 와 같은 속도·지그재그.
-#      점마다 이동 -> SETTLE_S 대기 -> 위치 확인(±POS_TOL_MM). 점 사이는 한 번에 한 축만.
+#      (None 이면 02 의 STEP_MM). x·y 동시에 첫 점 (02 의 TRAVEL 속도) -> z 를 Z_POS_MM (AUT 쪽) -> 02 와 같은
+#      속도·지그재그. 점마다 이동 -> SETTLE_S 대기 -> 위치 확인(±POS_TOL_MM). 점 사이는 한 번에 한 축만.
 #   3. 대기: z 를 먼저 Z_SAFE_MM 으로, 그다음 x·y 를 동시에 PARK_MM 으로 (02 와 같음).
 #   4. 결과: 축별 위치 오차(최대·평균·RMS), 점당 시간(실측 / 02 계산).
 #      TEST_STEP_MM = None 이고 끝까지 돌았을 때만 02 전체 스캔의 이동 시간 환산도 낸다.
-# [z] USE_SCAN_Z = False (기본): 작은 격자 동안 z 를 Z_SAFE_MM(AUT 에서 먼 쪽)에 두고 x·y 만 시험한다.
-#     True: 작은 격자 동안 실제 스캔처럼 z 를 Z_POS_MM 에 둔다. z 는 x·y 와 같이 움직이지 않는다.
-# [정지] Ctrl+C·리미트·알람·위치 오차·통신 실패 -> 세 축 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
+# [z] 02 처럼 작은 격자 동안 Z_POS_MM (AUT 쪽)에 있다. 실행 전에 AUT 와의 거리를 확인한다. z 는 x·y 와 같이 움직이지 않는다.
+# [정지] Ctrl+C·리미트·알람·위치 오차·통신 실패·그 밖의 오류 -> 세 축 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
 #        VS Code 정지 버튼 대신 터미널에서 Ctrl+C 를 쓴다.
-# [실행] ..\..\.venv\Scripts\python.exe 99_xy_scan_test.py   (모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요)
+# [실행] ..\.venv\Scripts\python.exe 99_xy_scan_test.py   (모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요)
 #####################################################################
 
 import sys
@@ -42,7 +43,6 @@ AXES, BOARD_ID = scan.AXES, scan.BOARD_ID
 # ========================= [시험 설정] =========================
 TEST_N = 5                  # 작은 격자 한 변의 점 수 (5 x 5 = 25 점)
 TEST_STEP_MM = 30           # 작은 격자 간격 (mm). None = 02 의 STEP_MM (실제 스캔과 같은 이동 거리)
-USE_SCAN_Z = False          # False = z 는 Z_SAFE_MM 에 둠. True = 작은 격자 동안 02 의 Z_POS_MM (AUT 쪽)
 DRY_RUN = False             # True = 연결·이동 없이 계획과 예상 시간만 출력
 # ============================================================
 
@@ -85,51 +85,36 @@ def build_test(plan: dict):
 
 
 def print_plan(test: dict):
-    print("=== 99 이동 시험: 02_xy_scan 의 이동 코드, VNA 없음, 스캔 기록 파일 없음 ===")
+    print("=== 99 이동 시험: 02_xy_scan 과 같은 동작, VNA 없음, 스캔 기록 파일 없음 ===")
     print(f"02 설정: 점 사이 {scan.STEP_SPEED_MM_S:g} mm/s, 첫 점·대기 {scan.TRAVEL_MM_S:g} mm/s (x·y 동시), "
           f"z {scan.Z_SPEED_MM_S:g} mm/s, 대기 {scan.SETTLE_S:g} s, 허용 오차 ±{scan.POS_TOL_MM:g} mm")
     print(f"작은 격자: {TEST_N} x {TEST_N} = {len(test['path'])} 점, 간격 {scan.mm(test['step'])} mm, "
           f"한 변 {scan.mm(test['side'])} mm, 중심 = 02 격자 중심 (이번 범위의 중점)")
-    z = f"작은 격자 동안 Z_POS_MM {scan.Z_POS_MM:g} mm (AUT 쪽)" if USE_SCAN_Z else "Z_SAFE_MM 에 둠 (USE_SCAN_Z = False)"
-    print(f"z: {z}. 끝나면 z {scan.Z_SAFE_MM:g}, x {scan.PARK_MM['x']:g}, y {scan.PARK_MM['y']:g} mm 에 대기")
+    print(f"z: x·y 가 격자 밖에서 움직일 때 {scan.Z_SAFE_MM:g} mm, 작은 격자 {scan.Z_POS_MM:g} mm (AUT 쪽). "
+          f"끝나면 z {scan.Z_SAFE_MM:g}, x {scan.PARK_MM['x']:g}, y {scan.PARK_MM['y']:g} mm 에 대기")
     t = (len(test["path"]) - 1) * point_s(test["step"])
     print(f"예상 시간: 작은 격자 약 {scan.fmt_dur(t)} (범위 탐색, 첫 점·대기 위치로 가는 이동은 빼고)")
 
 
 # ------------------------- 실행 -------------------------
-def visit(ctx: dict, here: dict, u: dict, label: str, z_target: int):
-    """바뀐 축만 x -> y 순서로 한 축씩 이동하고 SETTLE_S 대기 후 위치를 확인한다 (02 의 점 사이 이동과 같음).
-    (오차 dict, 걸린 초)"""
-    t0 = time.monotonic()
-    for a in ("x", "y"):
-        if here[a] != u[a]:
-            scan.move(ctx, {a: u[a]}, scan.STEP_SPEED_MM_S, scan.ACCDEC_MS, f"{label}: {a} 이동", quiet=True)
-            here[a] = u[a]
-    time.sleep(scan.SETTLE_S)
-    err = scan.check_point(ctx, {"x": u["x"], "y": u["y"], "z": z_target})
-    return err, time.monotonic() - t0
-
-
 def err_text(err: dict) -> str:
     return " ".join(f"{a} {scan.um(err[a]):+6.1f}" for a in AXES) + " µm"
 
 
 def run(ctx: dict, results: list):
+    """02 의 run 과 같은 순서 (prepare -> go_to_first -> visit_points -> park). 측정 자리에서 결과만 모은다."""
     scan.prepare(ctx)
     test = ctx["test"] = build_test(ctx["plan"])[0]
     path = test["path"]
     print(f"\n=== 작은 격자 {TEST_N} x {TEST_N} (간격 {scan.mm(test['step'])} mm, {scan.STEP_SPEED_MM_S:g} mm/s) ===")
-    scan.move(ctx, path[0]["u"], scan.TRAVEL_MM_S, scan.TRAVEL_ACCDEC_MS, "작은 격자 첫 점으로 (x·y 동시)")
-    z_t = mc.mm_to_pulse(scan.Z_SAFE_MM)
-    if USE_SCAN_Z:
-        z_t = ctx["plan"]["z_u"]
-        scan.move(ctx, {"z": z_t}, scan.Z_SPEED_MM_S, scan.ACCDEC_MS, f"z 스캔 위치로: {scan.Z_POS_MM:g} mm")
+    scan.go_to_first(ctx, path[0])
     print("  점 (ix,iy)   위치 오차 (Actual - 목표)            이동+대기+확인")
-    here = dict(path[0]["u"])
-    for p in path:
-        err, dt = visit(ctx, here, p["u"], f"점 {p['k']}", z_t)
+    t0 = time.monotonic()
+    for p, err in scan.visit_points(ctx, path):
+        dt = time.monotonic() - t0
         results.append((p, err, dt))
         print(f"  {p['k']:>3} ({p['ix']},{p['iy']})   {err_text(err)}   {dt:.2f} s")
+        t0 = time.monotonic()
     print("\n=== 대기 위치로 ===")
     scan.park(ctx)
 
@@ -159,8 +144,8 @@ def abort(connected: list, message: str):
     with mc.hold_ctrl_c():          # 정지가 Ctrl+C 를 또 눌러도 끊기지 않게
         print(f"\n[중단] {message} -> 세 축 감속 정지")
         mc.stop_all({a: BOARD_ID[a] for a in connected}, reraise=False)
-        print("축은 지금 위치에 둡니다." + (" z 가 AUT 쪽(Z_POS_MM)에 있을 수 있습니다." if USE_SCAN_Z else "")
-              + f" 다시 실행하면 z 부터 {scan.Z_SAFE_MM:g} mm 로 물립니다 (전원을 껐다 켰으면 범위 탐색부터).")
+        print("축은 지금 위치에 둡니다. z 가 AUT 쪽에 있을 수 있습니다 "
+              f"(다시 실행하면 z 부터 {scan.Z_SAFE_MM:g} mm 로 물립니다. 전원을 껐다 켰으면 범위 탐색부터 합니다).")
 
 
 def session():
@@ -189,8 +174,7 @@ def session():
             return
         scan.check_range(ctx)
         print("\n!! 모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요. 멈출 때는 Ctrl+C !!")
-        if USE_SCAN_Z:
-            print(f"!! z 가 Z_POS_MM {scan.Z_POS_MM:g} mm (AUT 쪽)까지 갑니다. AUT 와의 거리를 먼저 확인하세요 !!")
+        print(f"!! 02 처럼 z 가 Z_POS_MM {scan.Z_POS_MM:g} mm (AUT 쪽)까지 갑니다. AUT 와의 거리를 먼저 확인하세요 !!")
         if input("진행하려면 y 를 입력하세요 (그 외 = 취소): ").strip().lower() != "y":
             print("취소되었습니다.")
             return

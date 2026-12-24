@@ -2,7 +2,7 @@
 #####################################################################
 # 00_antenna_db.py : 스폿 포커싱 렌즈 혼 안테나 제원 모음
 #
-# 측정 코드(01_fsm_measure.py)는 여기서 안테나를 이름으로 골라 씁니다. 제원은 한 번만 넣으면 됩니다.
+# 측정 코드(02_fsm_measure.py)는 여기서 안테나를 이름으로 골라 씁니다. 제원은 한 번만 넣으면 됩니다.
 # None = 아직 모르는 값. REQUIRED 의 값이 None 인 안테나는 M1·M2 를 움직이지 않습니다 (추측해서 채우지 않음).
 # 이 파일만 실행하면 (python 00_antenna_db.py) 표를 출력합니다.
 #
@@ -12,7 +12,7 @@
 #   freq_ghz         사용 주파수 (시작, 끝) GHz
 #   focal_mm         렌즈 앞면 ~ 초점 거리 (mm)                  <- M1·M2 위치 계산에 씀
 #   length_mm        혼 장착면 ~ 렌즈 앞면 길이 (mm)             <- M1·M2 위치 계산에 씀
-#                    장착면 = 01_fsm_measure.OUTER_DIST_MM 을 잴 때 기준으로 삼은 면과 같은 면
+#                    장착면 = 02_fsm_measure.OUTER_DIST_MM 을 잴 때 기준으로 삼은 면과 같은 면
 #   lens_diameter_mm 렌즈 지름 (mm)
 #   spot_mm          초점에서 빔 지름 (mm)
 #   gain_dbi         이득 (dBi)

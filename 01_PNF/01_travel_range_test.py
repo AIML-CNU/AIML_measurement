@@ -3,7 +3,7 @@
 # 01_travel_range_test.py : 세 축 리미트 ~ 리미트 길이 동시 측정
 #
 # x·y·z 세 축의 리미트 ~ 리미트 길이를 동시에 잽니다. 확인은 처음에 y(yes) 한 번뿐입니다.
-# 이동·정지 함수와 mm 환산은 00_motion_common.py 에 있습니다.
+# 이동·정지 함수와 mm 환산은 00_Common\00_motion_common_pnf.py 에 있습니다.
 #
 # [순서]
 #   0. 사전 확인 (이동 없음): 연결, #0 = 8, #25 회전 방향 = 기준값, 두 리미트가 동시에 켜져 있지 않음.
@@ -12,16 +12,16 @@
 #   1. + 방향(CW): 세 축이 동시에 SLOW 속도로 +LIMIT 까지 갑니다.
 #      시작할 때 +LIMIT 위에 있던 축은 먼저 - 방향으로 BACKOFF_MM 벗어난 뒤 다시 다가갑니다.
 #   2. - 방향(CCW) 고속: +LIMIT 에서 멈춘 위치부터 FAST 속도로 위치 이동 (드라이브가 감속해 멈춤).
-#      고속 구간 길이 = 축별 행정 제원(00_motion_common.STROKE_PULSE_REF) - SLOW_ZONE_MM.
+#      고속 구간 길이 = 축별 행정 제원(00_motion_common_pnf.STROKE_PULSE_REF) - SLOW_ZONE_MM.
 #   3. - 방향 저속: 나머지(약 SLOW_ZONE_MM)를 SLOW 속도로 -LIMIT 까지.
 #   4. 결과: 두 끝 위치, 길이(pulse 와 mm), 리미트가 켜진 범위, 원점 센서 경계
 #      -> 화면, axis_limits.json (이 파일의 기록. 다른 코드는 읽지 않음)
-#      길이가 제원(00_motion_common.STROKE_PULSE_REF)과 얼마나 다른지도 보여 줍니다. 많이 다르면 제원을 고칩니다.
+#      길이가 제원(00_motion_common_pnf.STROKE_PULSE_REF)과 얼마나 다른지도 보여 줍니다. 많이 다르면 제원을 고칩니다.
 #   5. 대기: 세 축 모두 -LIMIT 에서 PARK_MM 안쪽으로 SLOW 속도로 벗어납니다 (z 는 AUT 에서 먼 끝 근처).
 #   한 축이라도 이상(예상과 다른 리미트, 리미트 없음, 알람, 통신 실패, 시간 초과)이 생기면
 #   세 축을 모두 감속 정지하고 끝냅니다. 이때 axis_limits.json 은 바꾸지 않습니다.
 #
-# [mm 환산]  00_motion_common.PULSE_PER_MM = 2000 (10000 pulse/rev ÷ 리드 5 mm, 세 축 공통)
+# [mm 환산]  00_motion_common_pnf.PULSE_PER_MM = 2000 (10000 pulse/rev ÷ 리드 5 mm, 세 축 공통)
 #   결과는 pulse 가 측정값이고, mm 는 이 환산으로 바꾼 값입니다.
 #
 # [정지 방식]
@@ -51,10 +51,12 @@ import datetime
 from importlib import import_module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
+COMMON_DIR = os.path.join(os.path.dirname(HERE), "00_Common")     # 00_motion_common_pnf.py 가 있는 공용 폴더
+for _p in (COMMON_DIR, HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-mc = import_module("00_motion_common")    # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
+mc = import_module("00_motion_common_pnf")    # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
 CW, CCW, S, LIMIT_MASK = mc.CW, mc.CCW, mc.S, mc.LIMIT_MASK
 BOARD_ID = mc.BOARD_ID
 LIMITS_FILE = os.path.join(HERE, "axis_limits.json")     # 측정 결과 기록 (축마다 최근 1 회)
@@ -127,14 +129,14 @@ def check_settings() -> list:
 
 # ------------------------- 정지 -------------------------
 def stop_all():
-    """움직이는 축(ACTIVE) 모두 감속 정지 (00_motion_common.stop_all: 정지를 먼저 모두 보내고 함께 확인,
+    """움직이는 축(ACTIVE) 모두 감속 정지 (00_motion_common_pnf.stop_all: 정지를 먼저 모두 보내고 함께 확인,
     STOP_TIMEOUT 안에 멈추지 않는 축만 FAS_EmergencyStop, 처리 중 Ctrl+C 로 끊기지 않음)."""
     mc.stop_all({a: BOARD_ID[a] for a in ACTIVE}, reraise=False)
 
 
 # ------------------------- 여러 축 동시 이동 -------------------------
 def run_phase(title: str, specs: dict) -> dict:
-    """00_motion_common.run_group 으로 여러 축을 동시에 움직인다. 한 축이라도 이상이면 감속 정지 뒤 Abort."""
+    """00_motion_common_pnf.run_group 으로 여러 축을 동시에 움직인다. 한 축이라도 이상이면 감속 정지 뒤 Abort."""
     try:
         return mc.run_group(title, specs)
     except mc.MotionAbort as ex:
@@ -208,7 +210,7 @@ def build_results(axes, r1, r2, r3, frames_ok, stamp):
               f"(환산 {mc.PULSE_PER_MM:.2f} pulse/mm)")
         d_ref = stroke - mc.STROKE_PULSE_REF[a]
         print(f"  제원과 차이      : {d_ref:+d} pulse ({p2mm(d_ref):+.3f} mm, "
-              f"00_motion_common.STROKE_PULSE_REF {mc.STROKE_PULSE_REF[a]} pulse)")
+              f"00_motion_common_pnf.STROKE_PULSE_REF {mc.STROKE_PULSE_REF[a]} pulse)")
         if diff is not None:
             print(f"  이전 기록과 차이  : {diff:+d} pulse ({p2mm(diff):+.3f} mm, 이전 {prev_stroke} pulse, "
                   f"{e_prev.get('measured_at')})")

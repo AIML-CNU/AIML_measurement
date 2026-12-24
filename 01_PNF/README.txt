@@ -1,10 +1,10 @@
-01_Modified : PNF 스캐너 제어 코드
-=================================
+PNF 스캐너 제어 코드
+====================
 
 평면 근접장(PNF) 안테나 측정 시스템의 3축 스캐너 제어 코드입니다.
-이 폴더의 코드와 저장소 맨 위의 공용 파일(..\..\00_Common), 가상환경(..\..\.venv)으로 동작합니다.
-- 파이썬: ..\..\.venv (Python 3.14 64-bit 기반). RsInstrument 1.132.0, PyVISA 1.16.2, numpy 2.5.5 가 들어 있습니다.
-  패키지 목록은 ..\..\requirements.txt 입니다. .venv 를 지우고 다시 만들 때 (저장소 맨 위 폴더에서):
+이 폴더의 코드와 저장소 맨 위의 공용 파일(..\00_Common), 가상환경(..\.venv)으로 동작합니다.
+- 파이썬: ..\.venv (Python 3.14 64-bit 기반). RsInstrument 1.132.0, PyVISA 1.16.2, numpy 2.5.5 가 들어 있습니다.
+  패키지 목록은 ..\requirements.txt 입니다. .venv 를 지우고 다시 만들 때 (저장소 맨 위 폴더에서):
     & "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe" -m venv .venv
     .venv\Scripts\python.exe -m pip install -r requirements.txt
 - 모터 코드는 Python 표준 라이브러리(ctypes)만 써서 64-bit 파이썬이면 어느 것으로도 돕니다.
@@ -19,12 +19,13 @@
 
 1. 폴더 구성
 ------------
-  ..\..\00_Common\fastech\  FASTECH 파이썬 래퍼와 DLL (FSM 과 함께 씀)
+  ..\00_Common\fastech\     FASTECH 파이썬 래퍼와 DLL (FSM 과 함께 씀)
                             EziMOTIONPlusE.dll, FAS_EziMOTIONPlusE.py, FAS_EziMOTIONPlusE_Internal.py,
                             MOTION_DEFINE.py, MOTION_EziSERVO2_DEFINE.py, ReturnCodes_Define.py
-  00_motion_common.py     공용 설정·함수 (축 IP·보드 번호, mm 환산, 행정 제원, 연결, 상태 읽기, 서보 ON, 감속 정지,
+  ..\00_Common\00_motion_common_pnf.py
+                          공용 설정·함수 (축 IP·보드 번호, mm 환산, 행정 제원, 연결, 상태 읽기, 서보 ON, 감속 정지,
                           원점 검색 파라미터(RAM), 이동(한 축·여러 축 동시: 속도·위치·원점 검색), 리미트 벗어나기)
-  ..\..\00_Common\00_zna_common.py
+  ..\00_Common\00_zna_common.py
                           R&S ZNA 연결·스윕·데이터 읽기 (LAN HiSLIP, RsInstrument, FSM 과 함께 씀). 단독 실행하면 ZNA 만 시험.
                           02 가 쓰는 VNA 모듈이다 (02 에서는 vna 라는 이름으로 부름)
   01_travel_range_test.py 사양 확인: 세 축 리미트 ~ 리미트 길이 동시 측정 -> 화면, axis_limits.json
@@ -35,6 +36,7 @@
   axis_limits.json        01 의 측정 기록 (축마다 최근 측정 1 회). 다른 코드는 읽지 않음
   scan_range.json         02·99 의 범위 기록 (범위 탐색을 하면 생김, 전원을 껐다 켜면 쓰지 않음)
   scan_logs\              02 의 스캔 기록 (실행하면 생김)
+  tests\                  모터 없이 하는 시험 (8 절). 99 는 모터를 움직이고, tests 의 것은 움직이지 않음
 
 
 2. 측정 시스템 제원
@@ -44,11 +46,11 @@
   x   192.168.0.3    0          좌우              오른쪽                                  0
   y   192.168.0.2    1          위아래 (수직)     위                                      1
   z   192.168.0.4    2          프로브-AUT 거리   AUT 쪽 (가까워짐)                       0
-  - #25 는 위 방향 관계일 때의 값(00_motion_common.EXPECTED_MOTIONDIR)입니다. 지금 y 드라이브는 전원을 켜면
+  - #25 는 위 방향 관계일 때의 값(00_motion_common_pnf.EXPECTED_MOTIONDIR)입니다. 지금 y 드라이브는 전원을 켜면
     #25 = 0 이라, 01·02·99 가 y 입력 뒤 서보를 켜기 전에 RAM 에만 1 을 쓰고 읽어서 확인합니다 (motion_dir_ok).
     ROM 은 바꾸지 않으므로 전원을 껐다 켜면 다시 0 이 되고, 다음 실행 때 다시 씁니다.
-    y 의 서보가 이미 켜져 있으면 쓰지 않고 멈춥니다. 드라이브 전원을 껐다 켠 뒤 다시 실행하세요
-    (전원을 끄면 y 가 내려올 수 있으니 주의). x·z 의 #25 가 다르면 쓰지 않고 이동을 거부합니다.
+    y 의 서보가 이미 켜져 있으면 쓰지 않고 멈춥니다. 먼저 PNF 허브가 연결된 것인지 확인하세요.
+    맞으면 y 가 내려와도 되는지 본 뒤 드라이브 전원을 껐다 켜고 다시 실행하세요 (전원을 끄면 y 가 내려올 수 있음). x·z 의 #25 가 다르면 쓰지 않고 이동을 거부합니다.
     RAM 에 쓴 뒤 실제 회전 방향이 바뀌는지는 아직 장비로 확인하지 않았습니다. 처음 실행할 때 y 의 첫 이동
     (01 의 + 방향, 02·99 의 원점 검색)이 위로 가는지 보고, 아래로 가면 바로 Ctrl+C 를 누르세요.
     02·99 는 원점 검색 중 반대쪽 리미트가 켜지면, 01 은 예상과 다른 리미트가 켜지면 감속 정지합니다.
@@ -67,11 +69,11 @@
   분해능 (#0 = 8)   10000 pulse/rev
   환산              10000 pulse/rev ÷ 리드 5 mm = 2000 pulse/mm
                     1 pulse = 0.5 µm, 1 mm/s = 2000 pps
-  - 00_motion_common 의 PULSE_PER_REV, LEAD_MM, PULSE_PER_MM 에 있습니다.
+  - 00_motion_common_pnf 의 PULSE_PER_REV, LEAD_MM, PULSE_PER_MM 에 있습니다.
   - check_resolution() 이 #0 = 8 인지 확인하고, 아니면 이동하지 않습니다.
 
 2.4 행정
-  제원 (00_motion_common.STROKE_PULSE_REF, 02·99 가 씀)
+  제원 (00_motion_common_pnf.STROKE_PULSE_REF, 02·99 가 씀)
     x 963845 pulse = 481.923 mm, y 975121 pulse = 487.560 mm, z 593939 pulse = 296.969 mm
   01 측정값 (axis_limits.json)
   축  리미트 사이 행정              원점 센서 켜지는 구간 (CCW 끝에서)
@@ -83,7 +85,7 @@
   - 좌표 기준(coordinate_frame): power_on (전원을 켠 뒤 원점 검색 없이 잼). json 의 끝 위치(pulse)는 그 전원 상태의 값입니다.
   - 02·99 는 01 의 기록을 쓰지 않습니다. 격자 크기·범위 탐색 거리는 제원으로 정하고, x·y 범위는 범위 탐색으로 다시 잽니다.
     01 을 하지 않아도 그대로 돕니다.
-  - 01 로 잰 행정이 제원과 많이 다르면(리미트 센서를 옮기는 등) STROKE_PULSE_REF 를 고칩니다. 01 이 그 차이를 보여 줍니다.
+  - 01 로 잰 행정이 제원과 많이 다르면(리미트 센서를 옮기는 등) 확인한 뒤 STROKE_PULSE_REF 를 고칩니다. 01 이 그 차이를 보여 줍니다.
 
 2.5 드라이브 파라미터 (세 축 모두 공장 기본값, RAM=ROM)
   최대 속도 #1 = 500000 pps, 가감속 #3·#4 = 100 ms, InPosition #23 = 0
@@ -108,7 +110,7 @@
   0. 사전 확인 (이동 없음): 연결, #0 = 8, #25 = 기준값, 두 리미트가 동시에 켜져 있지 않음. 계획·경고 출력 후 y 입력.
      y 의 #25 가 0 이면 y 입력 뒤 서보 ON 전에 RAM 에 1 을 씁니다 (2.1).
   1. + 방향(CW) 2 mm/s 로 +LIMIT 까지. 시작 때 +LIMIT 위면 먼저 5 mm 벗어난 뒤 다가갑니다.
-  2. - 방향(CCW) 20 mm/s 위치 이동. 거리 = 행정 제원(00_motion_common.STROKE_PULSE_REF) - 20 mm
+  2. - 방향(CCW) 20 mm/s 위치 이동. 거리 = 행정 제원(00_motion_common_pnf.STROKE_PULSE_REF) - 20 mm
      = x 461.9, y 467.6, z 277.0 mm. 가속·감속 300 ms.
   3. - 방향 2 mm/s 로 나머지(약 20 mm)를 -LIMIT 까지.
   4. 결과 출력과 axis_limits.json 저장 (잰 축만 덮어씀).
@@ -125,13 +127,13 @@
 - 주의
   - 1 단계에서 z 는 AUT 쪽 끝까지 가고 그동안 x·y 도 움직입니다. AUT 와 부딪히지 않는지 먼저 확인하세요.
   - 실제 행정이 제원보다 20 mm 넘게 짧아지면 20 mm/s 로 -LIMIT 에 닿습니다.
-    리미트 센서를 옮겼으면 00_motion_common.STROKE_PULSE_REF 를 먼저 고치세요.
+    리미트 센서를 옮겼으면 00_motion_common_pnf.STROKE_PULSE_REF 를 먼저 고치세요.
   - 처음 + 방향 이동이 행정 전체면 2 mm/s 로 약 4 분 걸립니다 (전체 최대 약 5 분).
 
 
 4. 02_xy_scan.py : xy 정사각형 격자 스캔
 -----------------------------------------
-- 격자: 행정 제원(00_motion_common.STROKE_PULSE_REF)으로 STEP_MM 간격으로 놓을 수 있는 가장 큰 정사각형의 크기를 정하고
+- 격자: 행정 제원(00_motion_common_pnf.STROKE_PULSE_REF)으로 STEP_MM 간격으로 놓을 수 있는 가장 큰 정사각형의 크기를 정하고
   (양 끝 리미트에서 MARGIN_MM 안쪽, 짧은 축 x 가 크기를 정함), 중심은 이번 범위(리미트 사이)의 중점에 둡니다.
   3.7 mm 간격이면 125 x 125 = 15625 점, 한 변 458.8 mm, 중심 약 x 241.0 mm, y 243.8 mm (CCW 끝에서),
   예상 약 6 시간 (측정·범위 탐색 시간 제외).
@@ -209,7 +211,7 @@
   START_INDEX 로 이어 하면 새 파일이 생기고, 그 앞 점들은 NaN 입니다.
 
 
-5. 00_motion_common.py : 공용 설정·함수
+5. ..\00_Common\00_motion_common_pnf.py : 공용 설정·함수
 ----------------------------------------
 - 설정: 축 IP(AXES), 보드 번호(BOARD_ID),
   환산(PULSE_PER_REV, LEAD_MM, PULSE_PER_MM), 행정 제원(STROKE_PULSE_REF),
@@ -226,13 +228,13 @@
   back_off_limits (리미트가 켜진 축을 반대쪽으로 정한 거리만큼 옮김. 두 리미트가 함께 켜져 있으면 중단),
   이동마다 보내는 가감속 옵션 motion_option·velocity_option.
   01·02·99 는 run_group 으로 움직입니다.
-- 이동 완료 판정: MOTIONING 꺼짐 + INPOSITION 켜짐, 목표와 50 pulse(0.025 mm) 이내.
+- 이동 완료 판정: MOTIONING 이 꺼지고, INPOSITION 이 켜지거나 2 초가 지난 뒤 목표와 50 pulse(0.025 mm) 이내.
   원점 검색은 움직이는 것(MOTIONING 또는 ORIGINRETURNING)을 본 뒤 둘 다 꺼지고 원점 완료(ORIGINRETOK)가 켜지면 완료,
   원점 완료 없이 검색 방향 리미트에서 멈추면 "리미트에서 멈춤" 입니다. 정지 확인도 두 비트가 모두 꺼져야 합니다.
 - 리미트까지 가는 속도 이동과 원점 검색은 탐색 상한(max_travel)을 넘으면 감속 정지합니다.
   원점 검색은 원점 설정으로 위치 카운터가 바뀌므로 읽을 때마다의 이동을 더해 순 이동을 세고 (한 번에 2 mm 넘게
   바뀐 것은 빼고), 검색 반대쪽으로 max_back 을 넘거나 검색 반대쪽 리미트가 켜지면 감속 정지합니다.
-- 라이브러리는 ..\..\00_Common\fastech\ 에서 불러옵니다. 없으면 ImportError 로 멈춥니다.
+- 라이브러리는 ..\00_Common\fastech\ 에서 불러옵니다. 없으면 ImportError 로 멈춥니다.
 
 
 6. 00_zna_common.py : R&S ZNA 측정
@@ -254,7 +256,7 @@
   -> trace 마다 CALC<Ch>:DATA:TRAC? '<trace>', SDAT (실수·허수, 64-bit little endian 이진).
   오류·응답 없음·데이터 길이 이상이면 VnaError -> 02 가 세 축 감속 정지.
 - 끝날 때 (close): device clear, SYST:DISP:UPD ON, FORM ASC, INIT:CONT:ALL ON, 로컬 전환, 연결 닫기
-  (앞 패널에서 쓰던 상태로).
+  (연속 스윕·화면 켬으로 둠. 활성 trace 는 TRACES 의 첫 trace 로 남고, 바이트 순서도 되돌리지 않음).
 - 단독 실행 (00_zna_common.py): 모터 없이 연결 -> 설정 출력 -> 스윕 1 회 -> 처음·가운데·끝 주파수의 dB·위상 출력.
 - 스캔 중에는 R&S VISA Tester 등 다른 프로그램을 ZNA 에 연결하지 마세요 (명령이 섞임).
 - 다른 VNA 로 바꿀 때: 02 는 VNA 모듈의 아래 이름만 씁니다. 같은 이름을 갖춘 새 모듈(예: 다른 회사 VNA 용)을 만들고
@@ -267,20 +269,22 @@
 
 7. 99_xy_scan_test.py : 02 의 이동 시험 (VNA 없음)
 ---------------------------------------------------
-- 02_xy_scan.py 의 이동 코드(precheck, check_range, prepare, move, check_point, park)와 설정(속도, 가감속, SETTLE_S,
-  POS_TOL_MM, MARGIN_MM, Z_SAFE_MM, Z_POS_MM, STEP_MM, PARK_MM, 범위 탐색 설정)을 그대로 불러 이동만 짧게 해 봅니다.
+- 이동이 원활한지 보는 시험입니다. 동작 방식은 02 와 같고, 다른 것은 VNA 를 쓰지 않는 것과 점 수가 적은 격자를 도는 것입니다.
+  02_xy_scan.py 의 이동 코드(precheck, check_range, prepare, go_to_first, visit_points, park)와 설정(속도, 가감속, SETTLE_S,
+  POS_TOL_MM, MARGIN_MM, Z_SAFE_MM, Z_POS_MM, STEP_MM, PARK_MM, 범위 탐색 설정)을 그대로 쓰므로 02 를 고치면 따라갑니다.
   결과는 화면에만 나옵니다. 범위 기록(scan_range.json)은 02 와 같이 쓰고 남깁니다.
+- 02 처럼 작은 격자 동안 z 가 Z_POS_MM (AUT 쪽)에 있습니다. 실행 전에 AUT 와의 거리를 확인하세요.
 - 순서: 사전 확인(02 와 같음, 범위 기록 확인 포함) -> y 입력 -> y 의 #25 가 0 이면 RAM 에 1 쓰기 -> 서보 ON
   -> 범위 (02 와 같음: 기록을 쓸 수 있으면 z 만 Z_SAFE_MM 으로, 아니면 범위 탐색)
+  -> x·y 를 동시에 작은 격자 첫 점으로 (20 mm/s) -> z 를 Z_POS_MM 으로
   -> 격자 중심에 TEST_N x TEST_N 작은 격자를 TEST_STEP_MM 간격, 02 와 같은 속도·지그재그로 돌며 점마다 위치 확인
-     (첫 점까지는 x·y 동시 20 mm/s, 점 사이는 한 축씩)
+     (점 사이는 한 축씩)
   -> z 를 먼저 Z_SAFE_MM 으로, 그다음 x·y 를 동시에 PARK_MM 으로.
 - 결과: 점마다 x·y·z 위치 오차(µm)와 걸린 시간, 축별 최대·평균·RMS 오차, 점당 평균 시간.
   TEST_STEP_MM = None (02 와 같은 간격)일 때만 02 전체 스캔(15625 점)의 이동 시간 환산도 출력합니다.
 - 설정 (파일 맨 위)
   TEST_N 5            작은 격자 한 변 점 수 (2 ~ 21)
   TEST_STEP_MM 30     작은 격자 간격 (mm). None = 02 의 STEP_MM
-  USE_SCAN_Z False    False = 작은 격자 동안 z 를 Z_SAFE_MM 에 둠. True = 작은 격자 동안 Z_POS_MM (AUT 쪽)
   DRY_RUN False       True = 연결·이동 없이 계획과 예상 시간만 출력
 - 지금 설정이면 5 x 5 = 25 점, 한 변 120 mm, 작은 격자 약 2 분 40 초
   (범위 탐색, 첫 점·대기 위치로 가는 이동 제외).
@@ -298,6 +302,7 @@
      -> (리미트에서 멈췄으면 3 mm 벗어남) -> 가까운 끝까지 2 mm/s 로 가서 원점과 끝 사이 거리 측정]
   -> START_MM 첫 값 위치에서 끝. 마지막에 위치마다 결과와 원점-끝 거리 차이를 출력합니다.
   원점 검색이 검색 반대쪽으로 30 mm(02 의 ORG_BACK_MM) 넘게 가면 감속 정지하고 중단합니다.
+- Ctrl+C 와 모든 오류에서 감속 정지한 뒤 그 자리에 둡니다.
 - 설정: AXIS "y", START_MM [40, 12, 3] (센서 바깥 / 센서 구간 안 / 끝과 센서 사이), DRY_RUN False.
 - z 는 가까운 끝이 AUT 에서 먼 쪽이라 먼 끝에서 START_MM 최대값 안쪽에서만 움직입니다.
   x·y 를 시험할 때 z 는 움직이지 않으니 프로브가 AUT 에 가까우면 먼저 물리세요.
@@ -305,24 +310,25 @@
 
 8. 실행 (PowerShell)
 --------------------
-  (저장소의 01_PNF\01_Modified 폴더에서)
-  ..\..\.venv\Scripts\python.exe ..\..\00_Common\00_zna_common.py  (ZNA 만 시험, 모터 이동 없음)
-  ..\..\.venv\Scripts\python.exe 01_travel_range_test.py        (사양 확인: 행정, 세 축 동시)
-  ..\..\.venv\Scripts\python.exe 01_travel_range_test.py x y    (사양 확인, 고른 축만. x / y / z 또는 IP 끝자리)
-  ..\..\.venv\Scripts\python.exe 02_xy_scan.py                  (xy 스캔)
-  ..\..\.venv\Scripts\python.exe 99_xy_scan_test.py             (02 의 이동 시험, VNA 없음)
-  ..\..\.venv\Scripts\python.exe 99_origin_search_test.py       (원점 검색 입회 시험, 한 축)
+  (저장소의 01_PNF 폴더에서)
+  ..\.venv\Scripts\python.exe ..\00_Common\00_zna_common.py  (ZNA 만 시험, 모터 이동 없음)
+  ..\.venv\Scripts\python.exe 01_travel_range_test.py        (사양 확인: 행정, 세 축 동시)
+  ..\.venv\Scripts\python.exe 01_travel_range_test.py x y    (사양 확인, 고른 축만. x / y / z 또는 IP 끝자리)
+  ..\.venv\Scripts\python.exe 02_xy_scan.py                  (xy 스캔)
+  ..\.venv\Scripts\python.exe 99_xy_scan_test.py             (02 의 이동 시험, VNA 없음)
+  ..\.venv\Scripts\python.exe 99_origin_search_test.py       (원점 검색 입회 시험, 한 축)
 
-- 모터 없이 하는 시험은 상위 폴더 ..\tests 에 있습니다 (가짜 드라이브·가짜 ZNA, 모터·ZNA 에 연결하지 않음).
-  코드를 고친 뒤 01_PNF 폴더에서 돌립니다. 모두 합쳐 2 분 안팎이고, 끝에 "N/N passed" 가 나오면 통과입니다.
+- 모터 없이 하는 시험은 tests 폴더에 있습니다 (가짜 드라이브·가짜 ZNA, 모터·ZNA 에 연결하지 않음).
+  코드를 고친 뒤 같은 01_PNF 폴더에서 돌립니다. 모두 합쳐 2 분 안팎이고, 끝에 "N/N passed" 가 나오면 통과입니다.
     ..\.venv\Scripts\python.exe -X utf8 tests\test_motion.py    (02 범위 탐색·기록 사용·전원 껐다 켜기·이동·중단·사전 확인,
                                                                --full 이면 15625 점 전체도)
     ..\.venv\Scripts\python.exe -X utf8 tests\test_99.py        (99_xy_scan_test, 99_origin_search_test)
-    ..\.venv\Scripts\python.exe -X utf8 tests\test_stop.py      (01·02·99 중단 처리, 두 번째 Ctrl+C)
+    ..\.venv\Scripts\python.exe -X utf8 tests\test_stop.py      (01·02·99 중단 처리, 두 번째 Ctrl+C, 리미트에서 멈추지 않는 축)
     ..\.venv\Scripts\python.exe -X utf8 tests\test_zna.py       (00_zna_common·02 의 VNA 부분)
   fake_drive.py 는 실제 FAS 함수를 모두 막은 뒤 드라이브 세 대를 흉내 냅니다 (가상 시계라 기다리지 않음).
 - 터미널에서 그냥 "python" 이라고 치면 Anaconda 가 돌아 RsInstrument 가 없습니다. 위처럼 .venv 의 python.exe 를 씁니다.
-- VS Code: 저장소 맨 위 폴더나 01_PNF 폴더를 열면 그 폴더의 .vscode\settings.json 이 공용 .venv 를 기본 인터프리터로 지정합니다.
+- VS Code: 저장소 맨 위 폴더(AIML_measurement)를 엽니다. 그 폴더의 .vscode\settings.json 이 공용 .venv 를 기본 인터프리터로 지정합니다.
+  01_PNF 폴더만 열면 이 설정이 적용되지 않습니다.
   이미 다른 파이썬을 골라 둔 상태면 Ctrl+Shift+P -> "Python: Select Interpreter" -> .venv 를 고릅니다.
   오른쪽 아래 상태 표시줄에 3.14 (.venv) 가 보이면 실행 버튼도 .venv 로 돕니다.
 

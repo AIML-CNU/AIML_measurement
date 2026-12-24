@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 #####################################################################
-# 00_motion_common.py  (PNF 공용 모듈)
+# 00_motion_common_pnf.py  (PNF 공용 모듈)
 #
 # Ezi-SERVO2 Plus-E 축을 다루는 공용 설정(시스템 제원)·기본 동작 함수 모음입니다 (FASTECH 예제 기반).
 # 01(사양 확인), 02 이후(스캔), 99(시험)가 씁니다. 이 모듈은 다른 번호의 파일이나 그 기록을 읽지 않습니다.
-# 이름이 숫자로 시작해 import 문으로는 못 부릅니다. 쓰는 쪽은 importlib.import_module("00_motion_common") 로 부릅니다.
+# 이름이 숫자로 시작해 import 문으로는 못 부릅니다. 쓰는 쪽은 importlib.import_module("00_motion_common_pnf") 로 부릅니다.
 #
 # [이동 함수]
 #   - run_group: 한 축 또는 여러 축에 이동(위치 이동 abs_spec / 리미트까지 속도 이동 vel_spec / 원점 검색 org_spec)을
@@ -27,8 +27,7 @@
 #   - 위치 단위는 pulse 이고 2000 pulse = 1 mm 입니다 (#0 = 8 -> 10000 pulse/rev, 볼스크류 리드 5 mm).
 #     check_resolution() 이 False 면 mm 환산이 틀리므로 이동하지 마세요.
 #
-# [라이브러리] 저장소 맨 위 00_Common\fastech\ 의 FASTECH 파이썬 래퍼와 DLL 을 씁니다 (FSM 과 함께 씀,
-#   00_Origin\Include_Python_x64 와 같은 파일). 00_Origin 은 참조하지 않습니다.
+# [라이브러리] 저장소 맨 위 00_Common\fastech\ 의 FASTECH 파이썬 래퍼와 DLL 을 씁니다 (FSM 과 함께 씀).
 #####################################################################
 
 import sys
@@ -36,8 +35,7 @@ import os
 import time
 import signal
 
-LIB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                        "00_Common", "fastech")
+LIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fastech")
 if not os.path.isfile(os.path.join(LIB_PATH, "EziMOTIONPlusE.dll")):
     raise ImportError(f"FASTECH 라이브러리가 없습니다: {LIB_PATH}\\EziMOTIONPlusE.dll\n"
                       "저장소에는 들어 있지 않습니다. 00_Common\\fastech\\README.md 를 보고 넣으세요.")
@@ -115,6 +113,8 @@ REASON_TEXT = {
     "org_limit": "원점 검색이 검색 방향 리미트에서 멈춤 (원점 센서를 못 만남)",
     "org_fail": "원점 검색이 끝났지만 원점 완료(ORIGINRETOK)가 켜지지 않음 (움직이지 않았거나 센서 이상)",
     "org_back": "원점 검색이 검색 반대쪽으로 상한보다 멀리 가서 감속 정지 (리미트에서 되돌아 센서를 못 찾음)",
+    "estop": "감속 정지가 듣지 않아 비상 정지함",
+    "no_stop": "정지가 확인되지 않음 (감속 정지·비상 정지 뒤에도 움직임)",
 }
 
 
@@ -565,17 +565,21 @@ def _step_axis(axis: str, x: dict, now: float):
     elif x["phase"] == "stopping":
         if not moving:
             x.update(phase="done", end=s)
-        elif not x.get("stop_sent"):
-            _begin_stop(bd, x, x["t_stop"])      # 감속 정지가 통신 실패로 안 갔으면 다시 보냄
-        elif now - x["t_stop"] > STOP_TIMEOUT:
+        elif now - x["t_stop"] > STOP_TIMEOUT:   # 재전송이 계속 실패해도 여기로 온다
             print(f"  [경고] {axis}: 감속 정지가 확인되지 않음 -> FAS_EmergencyStop (마지막 수단)")
             FAS_EmergencyStop(bd)
             if not wait_stopped(bd):
                 print(f"  [경고] {axis}: 정지가 확인되지 않습니다 -> 하드웨어 E-STOP 을 누르세요!")
-                x["reason"] = "timeout"
-            x.update(phase="done", end=read_all(bd))
-            if x["end"] is None:
+            end = read_all(bd)
+            if end is None:
                 x["reason"] = "comm"
+            elif end["st"] & RUNNING:
+                x["reason"] = "no_stop"
+            elif x["reason"] == "limit":             # 비상 정지까지 간 축을 정상(리미트 도착)으로 넘기지 않는다
+                x["reason"] = "estop"
+            x.update(phase="done", end=end)
+        elif not x.get("stop_sent"):
+            _begin_stop(bd, x, x["t_stop"])      # 감속 정지가 통신 실패로 안 갔으면 다시 보냄
     elif x["phase"] == "settle":
         if org_search:                            # 원점 검색 중 리미트는 드라이브가 처리한다. 끝난 뒤 결과만 본다
             if moving:                            # 다음 단계로 다시 움직임

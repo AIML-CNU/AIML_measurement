@@ -5,8 +5,8 @@ r"""test_motion.py : fake_drive 로 02_xy_scan 을 하드웨어 없이 시험한
   --full 이면 실제 3.7 mm 격자(15625 점)도 가상 시간으로 끝까지 돌린다.
 
 run_session(module_name, overrides, answer="y", faults=None, start_mm=None, sim=None, ...) -> (sim, output_text)
-  - 00_motion_common 을 import -> fake_drive.install (진짜 FAS_* 를 먼저 막음) -> module_name 을 import_module
-  - 01_Modified 폴더의 모듈 모두에 FAS 막기·가상 시계를 붙이고, FAS_* 가 가짜/stub 뿐인지 확인한 뒤에만 실행
+  - 00_motion_common_pnf 을 import -> fake_drive.install (진짜 FAS_* 를 먼저 막음) -> module_name 을 import_module
+  - 01_PNF 폴더의 제어 코드 모듈 모두에 FAS 막기·가상 시계를 붙이고, FAS_* 가 가짜/stub 뿐인지 확인한 뒤에만 실행
   - axis_limits.json(가짜 기계 모델, 01 이 씀)은 임시 폴더의 복사본, LOG_DIR 과 02 의 RANGE_FILE 은 임시 폴더 아래
     (프로젝트 폴더에 쓰지 않음)
   - sim 을 주면 그 가짜 드라이브(위치·원점 완료·RAM 파라미터)와 범위 기록(sim.range_file)을 그대로 이어 쓴다
@@ -28,8 +28,8 @@ import contextlib
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MOD = os.path.join(os.path.dirname(HERE), "01_Modified")
-COMMON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_zna_common, fastech
+MOD = os.path.dirname(HERE)
+COMMON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_motion_common_pnf, 00_zna_common, fastech
 RUNS = os.path.join(tempfile.gettempdir(), "pnf_fake_runs")     # 시험 실행 기록은 임시 폴더에만
 for _p in (COMMON, MOD, HERE):
     if _p not in sys.path:
@@ -77,7 +77,7 @@ def run_session(module_name, overrides=None, answer="y", faults=None, start_mm=N
     sim.range_file: 02 의 범위 기록 자리. sim.runs: 이 sim 으로 실행한 횟수. sim.t_start: 이번 실행 시작 가상 시각."""
     os.makedirs(RUNS, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="run_", dir=RUNS)
-    mc = importlib.import_module("00_motion_common")
+    mc = importlib.import_module("00_motion_common_pnf")
     if sim is None:
         with open(os.path.join(MOD, "axis_limits.json"), encoding="utf-8") as f:
             data = json.load(f)
@@ -410,7 +410,7 @@ def main():
     # ---------------- 1. 자기 점검: 가짜를 넣기 전에는 02/01 을 import 하지 않는다 ----------------
     pre = [n for n in ("02_xy_scan", "01_travel_range_test") if n in sys.modules]
     check("self-check: 02/01 not imported before the fake is installed", not pre, pre)
-    mc = importlib.import_module("00_motion_common")
+    mc = importlib.import_module("00_motion_common_pnf")
     n_real = len([n for n in vars(mc) if n.startswith("FAS_")])
     sim = fd.install(mc)
     scan = importlib.import_module("02_xy_scan")

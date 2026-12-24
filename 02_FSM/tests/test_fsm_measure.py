@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""test_fsm_measure.py : 01_Measure 통합 측정 코드를 가짜 드라이브로 시험 (모터·VNA 에 연결하지 않음).
+"""test_fsm_measure.py : 02_fsm_measure 통합 측정 코드를 가짜 드라이브로 시험 (모터·VNA 에 연결하지 않음).
 
 실행 (02_FSM 폴더에서): ..\\.venv\\Scripts\\python.exe -X utf8 tests\\test_fsm_measure.py
 기계 치수·환산값은 시험용으로 지어낸 값이다 (실제 값 아님). 파일은 임시 폴더에만 쓴다.
@@ -19,16 +19,15 @@ from importlib import import_module
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FSM_DIR = os.path.dirname(HERE)                     # 00_motion_common
-MEASURE = os.path.join(FSM_DIR, "01_Measure")
-COMMON = os.path.join(os.path.dirname(FSM_DIR), "00_Common")        # 00_zna_common, fastech
-sys.path[:0] = [HERE, MEASURE, FSM_DIR, COMMON]
+FSM_DIR = os.path.dirname(HERE)
+COMMON = os.path.join(os.path.dirname(FSM_DIR), "00_Common")        # 00_motion_common_fsm, 00_zna_common, fastech
+sys.path[:0] = [HERE, FSM_DIR, COMMON]
 
 import fake_fsm                                     # noqa: E402
 
-mc = import_module("00_motion_common")
+mc = import_module("00_motion_common_fsm")
 fake_fsm.install(mc)                                # 다른 모듈을 부르기 전에 실제 FAS 를 막는다
-fsm = import_module("01_fsm_measure")
+fsm = import_module("02_fsm_measure")
 db, df = fsm.db, fsm.df
 
 STROKE = {"M1": 571520, "M2": 571369}
@@ -876,21 +875,21 @@ class TestPure(unittest.TestCase):
     def test_zero_magnitude_is_refused(self):
         self.assertRaises(ValueError, df.point_files, [1e9, 2e9], np.array([[1 + 0j, 0j]]), {"S21": 0})
 
-    def test_common_modules_come_from_the_shared_folders(self):
-        """공용 모듈은 한 벌만 있고, 측정 코드가 그것을 (PNF 것이 아니라) 불러온다."""
-        for mod, folder in ((mc, FSM_DIR), (fsm.vna, COMMON), (sys.modules["FAS_EziMOTIONPlusE"], os.path.join(COMMON, "fastech"))):
+    def test_common_modules_come_from_the_shared_folder(self):
+        """공용 모듈은 00_Common 에 한 벌만 있고, FSM 코드는 FSM 동작 모듈을 (PNF 것이 아니라) 불러온다."""
+        for mod, folder in ((mc, COMMON), (fsm.vna, COMMON), (sys.modules["FAS_EziMOTIONPlusE"], os.path.join(COMMON, "fastech"))):
             self.assertEqual(os.path.normcase(os.path.dirname(os.path.abspath(mod.__file__))), os.path.normcase(folder))
         self.assertIs(fsm.mc, mc)
         # 시험이 sys.path 를 미리 채우므로, 실행 파일이 스스로 정한 폴더도 따로 본다
-        self.assertEqual(os.path.normcase(fsm.COMMON_DIR), os.path.normcase(COMMON))
-        sys.path.append(os.path.join(FSM_DIR, "00_Test"))
-        self.addCleanup(sys.path.remove, os.path.join(FSM_DIR, "00_Test"))
         for mod in (fsm, import_module("00_rotary_common"), import_module("01_range_test_m1m2")):
-            self.assertEqual(os.path.normcase(mod.FSM_DIR), os.path.normcase(FSM_DIR), mod.__name__)
+            self.assertEqual(os.path.normcase(mod.COMMON_DIR), os.path.normcase(COMMON), mod.__name__)
             self.assertIs(mod.mc, mc, mod.__name__)
-        for d in ("00_Test", "01_Measure"):
-            for name in ("00_motion_common.py", "00_zna_common.py", "fastech"):
-                self.assertFalse(os.path.exists(os.path.join(FSM_DIR, d, name)), f"{d}/{name}")
+        names = os.listdir(FSM_DIR)
+        self.assertEqual([n for n in names if n.startswith(("00_motion_common_fsm", "00_zna_common", "fastech"))], [])
+        codes = [n for n in names if n.endswith(".py")]
+        self.assertGreaterEqual(len(codes), 7)
+        for name in codes:
+            self.assertNotIn(b"00_motion_common_pnf", read_bytes(os.path.join(FSM_DIR, name)), name)
 
 
 if __name__ == "__main__":

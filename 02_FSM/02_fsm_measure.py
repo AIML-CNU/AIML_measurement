@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #####################################################################
-# 01_fsm_measure.py : FSM 통합 측정 (안테나 초점 설정 -> TE 각도별 -> TM 각도별)
+# 02_fsm_measure.py : FSM 통합 측정 (안테나 초점 설정 -> TE 각도별 -> TM 각도별)
 #
 # [축]  M1·M2 = 혼 ~ 시편 거리 (안테나를 장착했을 때 한 번만), M3·M4 = 혼 회전 (TE 0도, TM 90도), M5 = 시편 회전 (입사각)
 #
@@ -16,9 +16,9 @@
 #   M5 와 M3·M4, M1·M2 는 서로 같이 움직이지 않습니다 (M1·M2 끼리, M3·M4 끼리는 동시).
 #   M5 를 돌리기 전마다 M1·M2 가 초점 위치에 있는지, 시편·홀더가 렌즈에 닿지 않는 각도인지 확인합니다.
 #
-# [실행]  (01_Measure 폴더에서)
-#   ..\..\.venv\Scripts\python.exe 01_fsm_measure.py           통합 측정
-#   ..\..\.venv\Scripts\python.exe 01_fsm_measure.py focus     안테나 초점 설정만 (늘 다시 맞춤)
+# [실행]  (02_FSM 폴더에서)
+#   ..\.venv\Scripts\python.exe 02_fsm_measure.py           통합 측정
+#   ..\.venv\Scripts\python.exe 02_fsm_measure.py focus     안테나 초점 설정만 (늘 다시 맞춤)
 #       M3~M5 의 값이 비어 있으면 M1·M2 만 연결하고, 혼 방향과 시편 각도는 사용자에게 묻습니다.
 #
 # [M1·M2 초점 위치]  혼 장착면 ~ 시편 중심 거리 = length_mm + focal_mm (00_antenna_db) 이 되는 위치입니다.
@@ -60,13 +60,12 @@ import datetime
 from importlib import import_module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FSM_DIR = os.path.dirname(HERE)          # 00_motion_common.py 가 있는 폴더 (02_FSM)
-COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_zna_common.py 가 있는 공용 폴더
-for _p in (COMMON_DIR, FSM_DIR, HERE):
+COMMON_DIR = os.path.join(os.path.dirname(HERE), "00_Common")     # 00_motion_common_fsm.py, 00_zna_common.py 가 있는 공용 폴더
+for _p in (COMMON_DIR, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-mc = import_module("00_motion_common")      # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
+mc = import_module("00_motion_common_fsm")      # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
 db = import_module("00_antenna_db")
 df = import_module("00_data_files")
 vna = import_module("00_zna_common")        # VNA 모듈. 다른 VNA 는 같은 이름을 갖춘 모듈로 이 이름만 바꾼다
@@ -87,7 +86,7 @@ DRY_RUN = False                 # True = 연결·이동 없이 계획만 출력
 SETTLE_S = 1.0                  # 멈춘 뒤 측정까지 기다리는 시간 (초)
 
 # ========================= [조사한 뒤 채울 값] =========================
-# None = 아직 모름. 추측해서 채우지 않는다. M3~M5 의 pulse/deg 는 00_motion_common.PULSE_PER_UNIT 에 넣는다.
+# None = 아직 모름. 추측해서 채우지 않는다. M3~M5 의 pulse/deg 는 00_motion_common_fsm.PULSE_PER_UNIT 에 넣는다.
 OUTER_LIMIT = {"M1": None, "M2": None}      # 시편에서 먼 쪽 리미트: "+" (+LIMIT, CW 끝) 또는 "-" (-LIMIT, CCW 끝)
 OUTER_DIST_MM = {"M1": None, "M2": None}    # 그 리미트에서 멈췄을 때 혼 장착면 ~ 시편 중심(M5 회전축) 거리 (mm)
 HOLDER_HALF_WIDTH_MM = None                 # 시편·홀더의 회전축 ~ 옆 끝 거리 (mm). M5 회전 때 혼과 부딪히는지 계산
@@ -97,8 +96,8 @@ ROT_RANGE_DEG = {"M3": None, "M4": None, "M5": None}   # 0도에서 + 쪽으로 
 ROT_DEG_S = {"M3": None, "M4": None, "M5": None}    # 회전 속도 (deg/s)
 # + 각도의 방향. M3·M4 는 두 혼이 같은 쪽으로 돌아야 TM 에서 좌우 편파가 나란하고 위상이 180도 어긋나지 않는다
 ANGLE_PLUS = "M3·M4 = 왼쪽 혼 뒤에서 오른쪽 혼을 볼 때 시계 방향 (두 혼 같은 쪽), M5 = 위에서 볼 때 시계 방향"
-# 00_Test 의 01_range_test_m3m4 는 혼마다 시편 쪽에서 본 방향을 알려 주므로 M3 만 부호가 반대가 된다
-ANGLE_SIGN_HELP = "00_Test 결과가 CW(+pulse) = 시계 이면 M3 -1, M4 +1, M5 +1. 반시계이면 M3 +1, M4 -1, M5 -1"
+# 01_range_test_m3m4 는 혼마다 시편 쪽에서 본 방향을 알려 주므로 M3 만 부호가 반대가 된다
+ANGLE_SIGN_HELP = "01_range_test_m3m4·m5 결과가 CW(+pulse) = 시계 이면 M3 -1, M4 +1, M5 +1. 반시계이면 M3 +1, M4 -1, M5 -1"
 
 # ========================= [이동 설정] (보통 바꾸지 않음) =========================
 OUTER_MM_S = 3.0                # M1·M2 가 먼 쪽 리미트로 갈 때 (리미트에서 E-Stop 으로 멈추므로 저속)
@@ -242,7 +241,7 @@ def missing_rotary() -> list:
     out = []
     for a in ROTARY:
         if not mc.has_scale(a):
-            out.append(f"00_motion_common.PULSE_PER_UNIT['{a}'] (pulse/deg)")
+            out.append(f"00_motion_common_fsm.PULSE_PER_UNIT['{a}'] (pulse/deg)")
         for name, table, text in (("ANGLE_SIGN", ANGLE_SIGN, "+ 각도로 돌 때 카운터가 늘면 +1, 줄면 -1"),
                                   ("ROT_RANGE_DEG", ROT_RANGE_DEG, "0도에서 + 쪽으로 걸림 없이 돌 수 있는 각도"),
                                   ("ROT_DEG_S", ROT_DEG_S, "회전 속도 deg/s")):
@@ -256,13 +255,13 @@ def missing_values(antenna: str, axes) -> list:
     out = [f"00_antenna_db.ANTENNAS['{antenna}']['{k}']" for k in db.missing(antenna)]
     for a in LINEAR:
         if not mc.has_scale(a):
-            out.append(f"00_motion_common.PULSE_PER_UNIT['{a}'] (pulse/mm)")
+            out.append(f"00_motion_common_fsm.PULSE_PER_UNIT['{a}'] (pulse/mm)")
         if OUTER_LIMIT[a] is None:
             out.append(f"OUTER_LIMIT['{a}'] (시편에서 먼 쪽 리미트)")
         if OUTER_DIST_MM[a] is None:
             out.append(f"OUTER_DIST_MM['{a}'] (그 리미트에서 혼 장착면 ~ 시편 중심 거리)")
         if mc.STROKE_PULSE_REF[a] is None:
-            out.append(f"00_motion_common.STROKE_PULSE_REF['{a}'] (행정)")
+            out.append(f"00_motion_common_fsm.STROKE_PULSE_REF['{a}'] (행정)")
     for name, v, text in (("HOLDER_HALF_WIDTH_MM", HOLDER_HALF_WIDTH_MM, "회전축 ~ 옆 끝 거리"),
                           ("HOLDER_HALF_DEPTH_MM", HOLDER_HALF_DEPTH_MM, "회전축 ~ 앞뒤 면 거리")):
         if v is None:
@@ -277,7 +276,7 @@ def check_settings(antenna: str, axes, max_deg: float) -> list:
         if OUTER_LIMIT[a] not in LIMIT_BIT:
             e.append(f"OUTER_LIMIT['{a}'] 는 \"+\" 또는 \"-\"")
         if not 0 < OUTER_MM_S <= (mc.LIMIT_SPEED_MAX[a] or 0):
-            e.append(f"OUTER_MM_S 는 0 초과, 00_motion_common.LIMIT_SPEED_MAX['{a}'] 이하")
+            e.append(f"OUTER_MM_S 는 0 초과, 00_motion_common_fsm.LIMIT_SPEED_MAX['{a}'] 이하")
     for a in axes:
         if a in ROTARY:
             if ANGLE_SIGN[a] not in (1, -1):
@@ -973,7 +972,7 @@ def session(focus_only: bool):
 
 def main(argv):
     if argv not in ([], ["focus"]):
-        print("사용법: python 01_fsm_measure.py [focus]")
+        print("사용법: python 02_fsm_measure.py [focus]")
         return
     try:
         session(focus_only=bool(argv))

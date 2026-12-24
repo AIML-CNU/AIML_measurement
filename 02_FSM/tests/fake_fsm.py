@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""fake_fsm.py : FSM 다섯 축 가짜 드라이브와 가짜 VNA (하드웨어 없이 01_Measure 를 시험).
+"""fake_fsm.py : FSM 다섯 축 가짜 드라이브와 가짜 VNA (하드웨어 없이 02_fsm_measure 를 시험).
 
-install(mc) 는 00_motion_common 과 이미 불러온 모든 모듈의 FAS_* 와 DLL 객체를 먼저 막고(부르면 RuntimeError),
+install(mc) 는 00_motion_common_fsm 과 이미 불러온 모든 모듈의 FAS_* 와 DLL 객체를 먼저 막고(부르면 RuntimeError),
 필요한 함수만 가짜로 넣는다. 그래서 실제 드라이브에는 아무 명령도 가지 않는다.
 시간은 가상 시계다 (sleep 은 기다리지 않고 시계만 진행). 이동은 가감속 없이 정속으로 흉내 낸다.
 """

@@ -3,7 +3,7 @@
 # 01_range_test_m1m2.py : M1·M2 (좌우 리니어) 리미트 ~ 리미트 길이 측정
 #
 # M1·M2 의 리미트 ~ 리미트 길이를 동시에 잽니다 (PNF 01_travel_range_test 와 같은 방식).
-# 확인은 처음에 y(yes) 한 번뿐입니다. 이동·정지 함수와 단위 환산은 00_motion_common.py 에 있습니다.
+# 확인은 처음에 y(yes) 한 번뿐입니다. 이동·정지 함수와 단위 환산은 00_Common\00_motion_common_fsm.py 에 있습니다.
 #
 # [순서]
 #   0. 사전 확인 (이동 없음): 연결, 환산값(PULSE_PER_UNIT)·#0·#25 확인(check_drive), 두 리미트가 동시에 켜져 있지 않음.
@@ -12,7 +12,7 @@
 #      시작할 때 +LIMIT 위에 있던 축은 먼저 - 방향으로 BACKOFF_MM 벗어난 뒤 다시 다가갑니다.
 #   2. - 방향(CCW) 고속: +LIMIT 에서 멈춘 위치부터 FAST 속도로 FAST_LEG_MM(550 mm) 위치 이동.
 #      위치 이동이라 드라이브가 목표 앞에서 감속해 정확히 FAST_LEG_MM 지점에 멈춥니다 (급정지 아님).
-#      행정 제원(00_motion_common.STROKE_PULSE_REF, M1 571.5 / M2 571.4 mm)보다 약 21 mm 짧습니다.
+#      행정 제원(00_motion_common_fsm.STROKE_PULSE_REF, M1 571.5 / M2 571.4 mm)보다 약 21 mm 짧습니다.
 #      제원이 있는 축은 FAST_LEG_MM 이 (제원 - MIN_SLOW_ZONE_MM) 보다 길면 사전 확인에서 멈춥니다.
 #   3. - 방향 저속: 그 뒤를 SLOW 속도로 -LIMIT 까지 (최대 MINUS_SEARCH_MM).
 #   4. 결과: 두 끝 위치, 길이(pulse 와 mm), 리미트가 켜진 범위, 원점 센서 경계
@@ -26,9 +26,9 @@
 #   - 고속 구간은 위치 이동이라 목표 앞에서 감속해 멈추고, 도착(INPOSITION, 목표 ±50 pulse)을 확인한 뒤 저속 구간을 시작합니다.
 #   - 그 밖의 정지(이상, Ctrl+C)는 FAS_MoveStop(감속 정지)입니다.
 #
-# [실행]  (00_Test 폴더에서)
-#   ..\..\.venv\Scripts\python.exe 01_range_test_m1m2.py           (M1·M2 동시)
-#   ..\..\.venv\Scripts\python.exe 01_range_test_m1m2.py M1        (한 축만)
+# [실행]  (02_FSM 폴더에서)
+#   ..\.venv\Scripts\python.exe 01_range_test_m1m2.py           (M1·M2 동시)
+#   ..\.venv\Scripts\python.exe 01_range_test_m1m2.py M1        (한 축만)
 #   멈출 때는 터미널에서 Ctrl+C (감속 정지). VS Code 디버그 정지 버튼은 감속 정지를 못 보낼 수 있습니다.
 #
 # ##################  경고 (반드시 읽어주세요)  ####################
@@ -46,12 +46,12 @@ import datetime
 from importlib import import_module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FSM_DIR = os.path.dirname(HERE)          # 00_motion_common.py 가 있는 폴더 (02_FSM)
-for _p in (FSM_DIR, HERE):
+COMMON_DIR = os.path.join(os.path.dirname(HERE), "00_Common")     # 00_motion_common_fsm.py 가 있는 공용 폴더
+for _p in (COMMON_DIR, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-mc = import_module("00_motion_common")    # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
+mc = import_module("00_motion_common_fsm")    # 파일 이름이 숫자로 시작하면 import 문을 못 써서 이렇게 부른다
 CW, CCW, S, LIMIT_MASK = mc.CW, mc.CCW, mc.S, mc.LIMIT_MASK
 BOARD_ID = mc.BOARD_ID
 LIMITS_FILE = os.path.join(HERE, "axis_limits.json")     # 측정 결과 기록 (축마다 최근 1 회)
@@ -99,7 +99,7 @@ def p2mm(axis: str, pulse) -> float:
 def check_settings() -> list:
     e = []
     if not (0 < SLOW_MM_S <= min(mc.LIMIT_SPEED_MAX[a] for a in AXIS_ORDER)):
-        e.append(f"SLOW_MM_S 는 0 초과, 00_motion_common.LIMIT_SPEED_MAX 이하")
+        e.append(f"SLOW_MM_S 는 0 초과, 00_motion_common_fsm.LIMIT_SPEED_MAX 이하")
     if not (0 < FAST_MM_S <= MAX_FAST_MM_S):
         e.append(f"FAST_MM_S 는 0 초과 {MAX_FAST_MM_S:g} 이하")
     if not (0 < FAST_LEG_MM < PLUS_SEARCH_MM):
@@ -126,13 +126,13 @@ def check_settings() -> list:
 
 # ------------------------- 정지 -------------------------
 def stop_all():
-    """움직이는 축(ACTIVE) 모두 감속 정지 (00_motion_common.stop_all)."""
+    """움직이는 축(ACTIVE) 모두 감속 정지 (00_motion_common_fsm.stop_all)."""
     mc.stop_all({a: BOARD_ID[a] for a in ACTIVE}, reraise=False)
 
 
 # ------------------------- 여러 축 동시 이동 -------------------------
 def run_phase(title: str, specs: dict) -> dict:
-    """00_motion_common.run_group 으로 여러 축을 동시에 움직인다. 한 축이라도 이상이면 감속 정지 뒤 Abort."""
+    """00_motion_common_fsm.run_group 으로 여러 축을 동시에 움직인다. 한 축이라도 이상이면 감속 정지 뒤 Abort."""
     try:
         return mc.run_group(title, specs)
     except mc.MotionAbort as ex:
@@ -187,7 +187,7 @@ def build_results(axes, r1, r2, r3, frames_ok, stamp):
     prev = load_limits()
     entries = {}
     print("\n==================== 결과 ====================")
-    print("pulse 가 측정값이고, mm 는 00_motion_common.PULSE_PER_UNIT 으로 바꾼 값입니다.")
+    print("pulse 가 측정값이고, mm 는 00_motion_common_fsm.PULSE_PER_UNIT 으로 바꾼 값입니다.")
     for a in axes:
         plus_end = r1[a]["end"]["act"]
         minus_end = r3[a]["end"]["act"]
@@ -210,7 +210,7 @@ def build_results(axes, r1, r2, r3, frames_ok, stamp):
         if mc.STROKE_PULSE_REF.get(a) is not None:
             d_ref = stroke - mc.STROKE_PULSE_REF[a]
             print(f"  제원과 차이      : {d_ref:+d} pulse ({p2mm(a, d_ref):+.3f} mm, "
-                  f"00_motion_common.STROKE_PULSE_REF {mc.STROKE_PULSE_REF[a]} pulse)")
+                  f"00_motion_common_fsm.STROKE_PULSE_REF {mc.STROKE_PULSE_REF[a]} pulse)")
         if diff is not None:
             print(f"  이전 기록과 차이  : {diff:+d} pulse ({p2mm(a, diff):+.3f} mm, 이전 {prev_stroke} pulse, "
                   f"{e_prev.get('measured_at')})")

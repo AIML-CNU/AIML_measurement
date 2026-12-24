@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 #####################################################################
-# 00_motion_common.py  (FSM 공용 모듈. 00_Test 와 01_Measure 가 함께 씀)
+# 00_motion_common_fsm.py  (FSM 공용 모듈)
 #
 # FSM(자유공간 측정) 모터 5 축을 다루는 공용 설정(시스템 제원)·기본 동작 함수 모음입니다 (FASTECH 예제 기반,
-# 01_PNF\01_Modified\00_motion_common.py 와 같은 구조). 00_Test(점검·행정 확인)와 01_Measure(측정)가 씁니다.
-# 이름이 숫자로 시작해 import 문으로는 못 부릅니다. 쓰는 쪽은 importlib.import_module("00_motion_common") 로 부릅니다.
-# 이 파일만 실행하면 (python 00_motion_common.py [M1 M3 ...]) 모터를 움직이지 않고 연결·드라이브 정보·상태만 읽습니다.
+# PNF 의 00_motion_common_pnf.py 와 같은 구조). 02_FSM 의 01_range_test_*(점검·행정 확인)와 02_fsm_measure(측정)가 씁니다.
+# 이름이 숫자로 시작해 import 문으로는 못 부릅니다. 쓰는 쪽은 importlib.import_module("00_motion_common_fsm") 로 부릅니다.
+# 이 파일만 실행하면 (python 00_motion_common_fsm.py [M1 M3 ...]) 모터를 움직이지 않고 연결·드라이브 정보·상태만 읽습니다.
 #
 # [축]  M1 좌측 리니어, M2 우측 리니어 (혼-시편 거리, 리드 10 mm)
 #       M3 좌측 혼 회전, M4 우측 혼 회전 (편파), M5 중앙 시편 회전 (입사각)
@@ -43,8 +43,7 @@ import os
 import time
 import signal
 
-LIB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "00_Common", "fastech")
+LIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fastech")
 if not os.path.isfile(os.path.join(LIB_PATH, "EziMOTIONPlusE.dll")):
     raise ImportError(f"FASTECH 라이브러리가 없습니다: {LIB_PATH}\\EziMOTIONPlusE.dll\n"
                       "저장소에는 들어 있지 않습니다. 00_Common\\fastech\\README.md 를 보고 넣으세요.")
@@ -93,8 +92,8 @@ EXPECTED_RESOLUTION = {         # 드라이브 #0 기준값 (드라이브에서 
 EXPECTED_MOTIONDIR = {          # 드라이브 #25 회전 방향 기준값 (드라이브에서 읽은 값). 다르면 check_drive 가 False
     "M1": 0, "M2": 0, "M3": 0, "M4": 0, "M5": 0,   # CW 가 각 축에서 어느 쪽인지는 미확인
 }
-STROKE_PULSE_REF = {            # 리미트 사이 행정 제원 (pulse). None = 미측정 (00_Test 의 행정 확인으로 채움)
-    "M1": 571520,               #   = 571.520 mm (00_Test\01_range_test_m1m2 측정)
+STROKE_PULSE_REF = {            # 리미트 사이 행정 제원 (pulse). None = 미측정 (01_range_test_* 로 채움)
+    "M1": 571520,               #   = 571.520 mm (01_range_test_m1m2 측정)
     "M2": 571369,               #   = 571.369 mm
     "M3": None, "M4": None, "M5": None,
 }
@@ -168,7 +167,7 @@ def scale(axis: str) -> float:
     v = PULSE_PER_UNIT.get(axis)
     if v is None or v <= 0:
         raise ScaleMissing(f"{axis}: PULSE_PER_UNIT 이 비어 있어 {UNIT[axis]} 환산을 못 합니다 "
-                           "(00_motion_common.py 맨 위에 pulse/" + UNIT[axis] + " 를 넣으세요)")
+                           "(00_motion_common_fsm.py 맨 위에 pulse/" + UNIT[axis] + " 를 넣으세요)")
     return float(v)
 
 
@@ -281,7 +280,7 @@ def check_drive(axis: str) -> bool:
             ok = False
         elif expect is None:
             print(f"[중단] {axis}: {name} 기준값이 비어 있습니다 (드라이브 값 {value}). "
-                  "확인 후 00_motion_common.py 에 넣으세요")
+                  "확인 후 00_motion_common_fsm.py 에 넣으세요")
             ok = False
         elif value != expect:
             print(f"[중단] {axis}: {name} = {value} (기준 {expect}). 환산·방향이 맞지 않아 이동하지 않습니다")

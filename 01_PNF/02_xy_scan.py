@@ -20,7 +20,7 @@
 #         (#19 오프셋·#21 센서 논리는 0 인지 확인만). 리미트 위에서 시작한 축은 먼저 BACKOFF_MM 벗어난다.
 #         원점 검색이 검색 방향 리미트에서 멈춘 축(원점 센서와 리미트 사이에서 시작)은 BACKOFF_MM 물러나
 #         못 찾은 축만 한 번 더 찾는다 (축마다 한 번). 검색 반대쪽으로 ORG_BACK_MM 넘게 가면 감속 정지하고 중단한다.
-# 격자: 크기는 00_motion_common.STROKE_PULSE_REF(행정 제원)로 정하고(실행마다 같은 점 수), 중심은 이번 범위의 중점이다.
+# 격자: 크기는 00_motion_common_pnf.STROKE_PULSE_REF(행정 제원)로 정하고(실행마다 같은 점 수), 중심은 이번 범위의 중점이다.
 #       STEP_MM 간격으로 놓을 수 있는 가장 큰 정사각형 (양 끝 리미트에서 MARGIN_MM 안쪽).
 #       잰 행정이 제원보다 짧아 격자가 리미트 MARGIN_MM 안쪽에 들지 않으면 스캔 전에 중단한다.
 # 순서: 사전 확인 -> 범위 기록 확인 -> VNA 연결·측정 설정 읽기(USE_VNA) -> y 입력 -> 범위 기록 다시 확인
@@ -55,13 +55,13 @@ import datetime
 from importlib import import_module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_zna_common.py 가 있는 공용 폴더
+COMMON_DIR = os.path.join(os.path.dirname(HERE), "00_Common")     # 00_motion_common_pnf.py, 00_zna_common.py 가 있는 공용 폴더
 for _p in (COMMON_DIR, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 # 파일 이름이 숫자로 시작하면 import 문을 못 써서 import_module 로 부른다
-mc = import_module("00_motion_common")
+mc = import_module("00_motion_common_pnf")
 S, LIMIT_MASK, ALARM_MASK, PULSE_PER_MM = mc.S, mc.LIMIT_MASK, mc.ALARM_MASK, mc.PULSE_PER_MM
 BOARD_ID, mm2p = mc.BOARD_ID, mc.mm_to_pulse
 vna = import_module("00_zna_common")    # VNA 모듈. 다른 VNA 는 같은 이름을 갖춘 모듈로 이 이름만 바꾼다
@@ -160,7 +160,7 @@ def build_plan(frames: dict):
     pts = {a: [center[a] - side // 2 + i * step for i in range(n_int + 1)] for a in ("x", "y")}
 
     errors = [f"{a} 잰 행정 {mm(frames[a]['stroke'])} mm 로는 격자(한 변 {mm(side)} mm)가 리미트 {MARGIN_MM:g} mm 안쪽에 "
-              f"들지 않습니다 (00_motion_common.STROKE_PULSE_REF 제원 {mm(mc.STROKE_PULSE_REF[a])} mm 를 확인하세요)"
+              f"들지 않습니다 (00_motion_common_pnf.STROKE_PULSE_REF 제원 {mm(mc.STROKE_PULSE_REF[a])} mm 를 확인하세요)"
               for a in ("x", "y") if pts[a][0] < margin or pts[a][-1] > frames[a]["stroke"] - margin]
     z_lo, z_hi = margin, frames["z"]["stroke"] - margin
     for name, v in (("Z_POS_MM", Z_POS_MM), ("Z_SAFE_MM", Z_SAFE_MM)):
@@ -439,7 +439,7 @@ class ScanLog:
                 "ccw_end_pulse": {a: frames[a]["ccw"] for a in AXES},
                 "stroke_pulse": {a: frames[a]["stroke"] for a in AXES},
                 "note": "ccw_end_pulse = -LIMIT 정지 위치 (좌표 0, 드라이브 원점 검색 좌표의 pulse). "
-                        "x·y 행정 = 범위 탐색으로 잰 값, z 행정 = 00_motion_common.STROKE_PULSE_REF"}
+                        "x·y 행정 = 범위 탐색으로 잰 값, z 행정 = 00_motion_common_pnf.STROKE_PULSE_REF"}
         self.sdata = None
         if vinfo is not None:
             import numpy as np
@@ -488,26 +488,39 @@ class ScanLog:
         self.save_meta()
 
 
-# ------------------------- 실행 -------------------------
-def run(ctx: dict):
-    prepare(ctx)
-    plan = ctx["plan"]
-    path, z_u = plan["path"], plan["z_u"]
-    first = path[START_INDEX]
-    move(ctx, first["u"], TRAVEL_MM_S, TRAVEL_ACCDEC_MS, f"x·y 첫 점({START_INDEX} 번)으로 (동시)")
-    move(ctx, {"z": z_u}, Z_SPEED_MM_S, ACCDEC_MS, f"z 스캔 위치로: {Z_POS_MM:g} mm")
+# ------------------------- 스캔 이동 (02 와 99_xy_scan_test 가 함께 쓴다) -------------------------
+def go_to_first(ctx: dict, first: dict):
+    """스캔 시작 자리로: x·y 를 동시에 첫 점으로, 그다음 z 를 Z_POS_MM 으로."""
+    move(ctx, first["u"], TRAVEL_MM_S, TRAVEL_ACCDEC_MS, f"x·y 첫 점({first['k']} 번)으로 (동시)")
+    move(ctx, {"z": ctx["plan"]["z_u"]}, Z_SPEED_MM_S, ACCDEC_MS, f"z 스캔 위치로: {Z_POS_MM:g} mm")
 
-    log = ctx["log"] = ScanLog(plan, ctx.get("vinfo"), ctx["frames"])
-    n, here = len(path), dict(first["u"])
-    print(f"\n=== 스캔 시작: 점 {START_INDEX} ~ {n - 1} (멈추려면 Ctrl+C) ===")
-    t0 = time.monotonic()
-    for p in path[START_INDEX:]:
+
+def visit_points(ctx: dict, path: list):
+    """path 의 점마다 [바뀐 축만 x, y 순서로 한 축씩 이동 -> SETTLE_S 대기 -> 위치 확인] 하고 (점, 오차)를 하나씩 낸다.
+    첫 점에는 go_to_first 로 이미 가 있어야 한다. 부르는 쪽이 그 점의 일(측정·기록·출력)을 끝내고
+    다음 점을 달라고 할 때까지 움직이지 않는다."""
+    here = dict(path[0]["u"])
+    for p in path:
         for a in ("x", "y"):
             if p["u"][a] != here[a]:
                 move(ctx, {a: p["u"][a]}, STEP_SPEED_MM_S, ACCDEC_MS, f"점 {p['k']}: {a} 이동", quiet=True)
                 here[a] = p["u"][a]
         time.sleep(SETTLE_S)
-        err = check_point(ctx, {"x": p["u"]["x"], "y": p["u"]["y"], "z": z_u})
+        yield p, check_point(ctx, {"x": p["u"]["x"], "y": p["u"]["y"], "z": ctx["plan"]["z_u"]})
+
+
+# ------------------------- 실행 -------------------------
+def run(ctx: dict):
+    prepare(ctx)
+    plan = ctx["plan"]
+    path = plan["path"]
+    go_to_first(ctx, path[START_INDEX])
+
+    log = ctx["log"] = ScanLog(plan, ctx.get("vinfo"), ctx["frames"])
+    n = len(path)
+    print(f"\n=== 스캔 시작: 점 {START_INDEX} ~ {n - 1} (멈추려면 Ctrl+C) ===")
+    t0 = time.monotonic()
+    for p, err in visit_points(ctx, path[START_INDEX:]):
         t_m = time.monotonic()
         data = measure_at_point(ctx, p)
         meas_s = time.monotonic() - t_m

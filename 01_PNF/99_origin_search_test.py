@@ -15,8 +15,8 @@
 # 이 시험의 원점 검색은 위치 카운터를 다시 정하므로 02 의 범위 기록(scan_range.json)을 지운다 (다음 02·99 는 범위 탐색부터).
 # 고른 축만 연결하고 움직인다. z 는 가까운 끝이 AUT 에서 먼 쪽이라 먼 끝에서 START_MM 최대값 안쪽에서만 움직인다.
 # x·y 를 시험할 때 z 는 움직이지 않으니 프로브가 AUT 에 가까우면 먼저 물린다.
-# [정지] Ctrl+C·알람·통신 실패 -> 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
-# [실행] ..\..\.venv\Scripts\python.exe 99_origin_search_test.py   (모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요)
+# [정지] Ctrl+C·알람·통신 실패·그 밖의 오류 -> 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
+# [실행] ..\.venv\Scripts\python.exe 99_origin_search_test.py   (모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요)
 #####################################################################
 
 import sys
@@ -135,6 +135,12 @@ def print_rows(rows: list):
         print(f"원점-끝 거리 차이 (최대 - 최소): {(max(d) - min(d)) * 1000 / mc.PULSE_PER_MM:.1f} µm")
 
 
+def abort(connected: list, message: str):
+    with mc.hold_ctrl_c():          # 정지가 Ctrl+C 를 또 눌러도 끊기지 않게
+        print(f"\n[중단] {message} -> 감속 정지")
+        mc.stop_all({x: BOARD_ID[x] for x in connected}, reraise=False)
+
+
 def session():
     errors = check_settings()
     if errors:
@@ -162,11 +168,15 @@ def session():
         run(a, rows)
         print_rows(rows)
         print("\n=== 원점 검색 시험 완료 ===")
-    except (mc.MotionAbort, KeyboardInterrupt) as ex:
-        with mc.hold_ctrl_c():
-            print(f"\n[중단] {ex if isinstance(ex, mc.MotionAbort) else 'Ctrl+C'} -> 감속 정지")
-            mc.stop_all({x: BOARD_ID[x] for x in connected}, reraise=False)
+    except mc.MotionAbort as ex:
+        abort(connected, str(ex))
         print_rows(rows)
+    except KeyboardInterrupt:
+        abort(connected, "Ctrl+C")
+        print_rows(rows)
+    except BaseException as ex:
+        abort(connected, f"오류: {ex!r}")
+        raise
     finally:
         for x in connected:
             mc.FAS_Close(BOARD_ID[x])

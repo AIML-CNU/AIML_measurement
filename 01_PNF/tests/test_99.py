@@ -9,13 +9,13 @@ import fake_drive as fd
 check, run_session, check_abort, common_ok = tm.check, tm.run_session, tm.check_abort, tm.common_ok
 M = "99_xy_scan_test"
 
-mc = importlib.import_module("00_motion_common")
+mc = importlib.import_module("00_motion_common_pnf")
 fd.install(mc)                                   # 진짜 FAS 를 먼저 막은 뒤 불러온다
 t99 = importlib.import_module(M)
 scan = t99.scan
 frames, plan, cfg = tm.plan_for(scan, {})       # 가짜 기계에서 범위 탐색 뒤의 02 격자
 # 시험은 이 설정으로 돈다 (파일 맨 위 설정을 바꿔도 시험 결과가 흔들리지 않게). 파일 설정 그대로는 맨 끝에서 돌린다.
-BASE = {"TEST_N": 5, "TEST_STEP_MM": None, "USE_SCAN_Z": False, "DRY_RUN": False}
+BASE = {"TEST_N": 5, "TEST_STEP_MM": None, "DRY_RUN": False}
 FILE_SETTINGS = {k: getattr(t99, k) for k in BASE}
 for k, v in BASE.items():
     setattr(t99, k, v)
@@ -70,7 +70,7 @@ def check_search(name, sim):
     mv = run_moves(sim)
     kinds = [(m["axis"], tm.kind_of(m)) for m in mv]
     check(f"{name}: z org, z -LIMIT, z Z_SAFE, x+y org, x -LIMIT + y +LIMIT, fast leg, x +LIMIT + y -LIMIT, "
-          f"x+y small grid first point", kinds[:13] == tm.STD_HEAD[:13], kinds[:14])
+          f"x+y small grid first point, z Z_POS", kinds[:len(tm.STD_HEAD)] == tm.STD_HEAD, kinds[:len(tm.STD_HEAD)])
     vel = [m for m in run_mots(sim) if m["kind"] == "vel"]
     ends = [(m["axis"], m["to_u"]) for m in vel]
     check(f"{name}: limit searches at SLOW 2 mm/s, each ended at the real limit (z -, x -, y +, x +, y -)",
@@ -84,9 +84,15 @@ def check_search(name, sim):
           all(sim.axes[a].origin_ok for a in "xyz") and os.path.exists(sim.range_file))
 
 
-def check_grid(name, sim, z_target):
-    """작은 격자 첫 점 -> 24 걸음 -> 대기 위치."""
+def check_grid(name, sim):
+    """작은 격자 첫 점 -> z 스캔 위치 -> 24 걸음 -> 대기 위치 (02 와 같은 순서)."""
     mv = after_search(sim)
+    zi = [i for i, m in enumerate(mv) if m["axis"] == "z" and m["args"]["target_u"] == plan["z_u"]]
+    gi = [i for i, m in enumerate(mv) if m["axis"] in "xy" and m["args"]["pps"] == STEP]
+    fi = [i for i, m in enumerate(mv) if m["args"]["pps"] == TRAVEL]
+    check(f"{name}: z to Z_POS (as in 02) after the small grid first point, before the first grid step; "
+          f"AUT warning printed", len(zi) == 1 and fi[1] < zi[0] < gi[0]
+          and "AUT 와의 거리를 먼저 확인하세요" in out_of[name], (zi, fi[:2], gi[:1]))
     first = [m for m in mv if m["args"]["pps"] == TRAVEL][:2]
     check(f"{name}: small grid first point reached with x+y together at TRAVEL 20 mm/s, 300 ms",
           [tgt(m) for m in first] == [("x", test["path"][0]["u"]["x"]), ("y", test["path"][0]["u"]["y"])]
@@ -103,7 +109,7 @@ def check_grid(name, sim, z_target):
           steps == [7400] * 24 and [tgt(m) for m in grid] == want
           and all(m["args"]["accel_ms"] == m["args"]["decel_ms"] == scan.ACCDEC_MS for m in grid), steps)
     zt = [m["args"]["target_u"] for m in run_moves(sim) if m["axis"] == "z" and m["args"].get("pps") == ZSPD]
-    want_z = [Z_SAFE, z_target, Z_SAFE] if z_target != Z_SAFE else [Z_SAFE, Z_SAFE]
+    want_z = [Z_SAFE, plan["z_u"], Z_SAFE]
     check(f"{name}: z position moves = {[scan.mm(v) for v in want_z]} mm at Z_SPEED 5 mm/s", zt == want_z, zt)
     bad, _n = overlap_bad(sim)
     check(f"{name}: z never moves with x/y, grid steps one axis at a time", not bad, bad[:2])
@@ -124,7 +130,7 @@ def check_grid(name, sim, z_target):
 
 out_of = {}
 
-# ---------- 1. 전원을 켠 뒤 첫 실행: 범위 탐색 -> 5x5 (z 는 Z_SAFE) ----------
+# ---------- 1. 전원을 켠 뒤 첫 실행: 범위 탐색 -> 5x5 ----------
 N1 = "first run (no record)"
 sim, out_of[N1] = run_session(M, dict(BASE))
 out = out_of[N1]
@@ -133,7 +139,7 @@ check(f"{N1}: finished and report printed, reason '범위 기록 없음'",
       "=== 이동 시험 완료 ===" in out and "=== 결과 ===" in out and "02 전체 스캔 15625 점의 이동 시간 환산" in out
       and "범위 탐색을 합니다 (범위 기록 없음)" in out, out[-1500:])
 check_search(N1, sim)
-check_grid(N1, sim, Z_SAFE)
+check_grid(N1, sim)
 print("---- first run output tail ----")
 print("\n".join(out.splitlines()[-14:]))
 
@@ -147,7 +153,7 @@ check(f"{N2}: '범위 기록 사용', no origin/limit search, no parameter write
       "범위 기록 사용" in out and all(tm.kind_of(m) == "abs" for m in mv)
       and not sim.calls("FAS_SetParameter", since=sim.t_start)
       and tgt(mv[0]) == ("z", Z_SAFE) and "=== 이동 시험 완료 ===" in out, [tgt(m) for m in mv[:2]])
-check_grid(N2, sim, Z_SAFE)
+check_grid(N2, sim)
 
 # ---------- 3. 전원을 껐다 켬: 다시 범위 탐색 ----------
 sim.power_cycle()
@@ -158,7 +164,7 @@ common_ok(N3, sim)
 check(f"{N3}: range search again (origin-done flag off), finished",
       "원점 완료가 꺼져 있음" in out and any(tm.kind_of(m) == "org" for m in run_moves(sim))
       and "=== 이동 시험 완료 ===" in out and all(sim.axes[a].origin_ok for a in "xyz"), out[-800:])
-check_grid(N3, sim, Z_SAFE)
+check_grid(N3, sim)
 
 # ---------- 4. z 가 AUT 쪽(60 mm)에서 시작, 전원을 다른 위치에서 켬 ----------
 N4 = "z starts at 60 mm, coordinates shifted"
@@ -176,21 +182,33 @@ check(f"{N4}: z's origin search and -LIMIT search went away from the AUT and fin
       and all(m["t1"] <= first_xy for m in zb) and max(m["to_u"] for m in mots if m["axis"] == "z") <= pp(60.0),
       [(m["kind"], m["from_u"], m["to_u"]) for m in zb])
 check(f"{N4}: finished, all grid errors inside POS_TOL", "=== 이동 시험 완료 ===" in out, out[-800:])
-check_grid(N4, sim, Z_SAFE)
+check_grid(N4, sim)
 
-# ---------- 5. USE_SCAN_Z ----------
-N5 = "USE_SCAN_Z"
-sim, out_of[N5] = run_session(M, {**BASE, "USE_SCAN_Z": True})
-out = out_of[N5]
-common_ok(N5, sim)
-mv = after_search(sim)
-zi = [i for i, m in enumerate(mv) if m["axis"] == "z" and m["args"]["target_u"] == plan["z_u"]]
-gi = [i for i, m in enumerate(mv) if m["axis"] in "xy" and m["args"]["pps"] == STEP]
-fi = [i for i, m in enumerate(mv) if m["args"]["pps"] == TRAVEL]
-check(f"{N5}: z to Z_POS after the small grid first point, before the first grid step; AUT warning printed",
-      len(zi) == 1 and fi[1] < zi[0] < gi[0] and "AUT 와의 거리를 먼저 확인하세요" in out, (zi, fi[:2], gi[:1]))
-check(f"{N5}: finished", "=== 이동 시험 완료 ===" in out, out[-800:])
-check_grid(N5, sim, plan["z_u"])
+# ---------- 5. 02 와 같은 동작인지: 같은 격자를 주면 FAS 호출이 모두 같아야 한다 ----------
+SAME_STEP = 30.0
+same_n = tm.plan_for(scan, {"STEP_MM": SAME_STEP})[1]["n"]
+
+
+def commands(sim):
+    """이번 실행에서 부른 FAS 함수 전부 (시각, 함수, 축, 인수, 결과). 상태 읽기도 들어 있다."""
+    return [(round(e["t"] - sim.t_start, 6), e["fn"], e["axis"], e["args"], e["rc"])
+            for e in sim.calls(since=sim.t_start) if e["fn"] != "sleep"]
+
+
+sim2 = sim9 = None
+for case in ("first run (range search)", "rerun (record used)", "after power cycle"):
+    if case == "after power cycle":
+        sim2.power_cycle()
+        sim9.power_cycle()
+    sim2, out2 = run_session("02_xy_scan", {"USE_VNA": False, "STEP_MM": SAME_STEP}, sim=sim2)
+    sim9, out9 = run_session(M, {**BASE, "TEST_N": same_n, "TEST_STEP_MM": SAME_STEP}, sim=sim9)
+    c2, c9 = commands(sim2), commands(sim9)
+    diff = next(((i, a, b) for i, (a, b) in enumerate(zip(c2, c9)) if a != b), None)
+    check(f"same as 02, {case}: both finished", "=== 스캔 완료" in out2 and "=== 이동 시험 완료 ===" in out9
+          and sim2.session_exc is None and sim9.session_exc is None, (out2[-300:], out9[-300:]))
+    check(f"same as 02, {case}: every FAS call (time, axis, values) is identical in 99 and in 02 without VNA "
+          f"({same_n} x {same_n}, {len(run_moves(sim2))} moves)",
+          c2 == c9 and len(run_moves(sim9)) >= same_n * same_n, (len(c2), len(c9), diff))
 
 # ---------- 6. 고장 ----------
 # x 이동: 1 원점 검색, 2 -LIMIT, 3 고속 구간, 4 +LIMIT, 5 작은 격자 첫 점, 6 첫 격자 이동
