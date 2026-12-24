@@ -1,0 +1,232 @@
+{
+  "z": {
+    "measured_at": "2026-12-17T17:21:34",
+    "ip": "192.168.0.4",
+    "ccw_end_pulse": -10011,
+    "cw_end_pulse": 583956,
+    "stroke_pulse": 593967,
+    "stroke_mm": 296.983,
+    "pulse_per_mm": 2000,
+    "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
+    "cw_counter_sign": "+",
+    "ccw_limit": "-LIMIT",
+    "cw_limit": "+LIMIT",
+    "coordinate_frame": "power_on",
+    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
+    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 277.0 mm, 저속 구간 20 mm)",
+    "ccw_limit_trip_pulse": {
+      "off": -9960,
+      "on": -10008
+    },
+    "cw_limit_trip_pulse": {
+      "off": 583899,
+      "on": 583947
+    },
+    "overtravel_mm": {
+      "ccw": [
+        0.002,
+        0.025
+      ],
+      "cw": [
+        0.004,
+        0.029
+      ]
+    },
+    "stroke_between_trips_mm": {
+      "est": 296.954,
+      "pm": 0.024
+    },
+    "origin_sensor_mm_from_ccw_end": [
+      {
+        "state": "ON",
+        "mm": 6.059,
+        "range_mm": [
+          6.032,
+          6.059
+        ],
+        "dir": "CW",
+        "speed_mm_s": 2.0,
+        "move": "1"
+      },
+      {
+        "state": "OFF",
+        "mm": 20.326,
+        "range_mm": [
+          20.303,
+          20.326
+        ],
+        "dir": "CW",
+        "speed_mm_s": 2.0,
+        "move": "1"
+      },
+      {
+        "state": "ON",
+        "mm": 20.247,
+        "range_mm": [
+          20.247,
+          20.334
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 20.0,
+        "move": "2"
+      },
+      {
+        "state": "OFF",
+        "mm": 6.005,
+        "range_mm": [
+          6.005,
+          6.027
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 2.0,
+        "move": "3"
+      }
+    ]
+  },
+  "x": {
+    "measured_at": "2026-12-17T17:21:34",
+    "ip": "192.168.0.3",
+    "ccw_end_pulse": -436942,
+    "cw_end_pulse": 526919,
+    "stroke_pulse": 963861,
+    "stroke_mm": 481.93,
+    "pulse_per_mm": 2000,
+    "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
+    "cw_counter_sign": "+",
+    "ccw_limit": "-LIMIT",
+    "cw_limit": "+LIMIT",
+    "coordinate_frame": "power_on",
+    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
+    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 461.9 mm, 저속 구간 20 mm)",
+    "ccw_limit_trip_pulse": {
+      "off": -436897,
+      "on": -436943
+    },
+    "cw_limit_trip_pulse": {
+      "off": 526906,
+      "on": 526919
+    },
+    "overtravel_mm": {
+      "ccw": [
+        0.0,
+        0.022
+      ],
+      "cw": [
+        0.0,
+        0.006
+      ]
+    },
+    "stroke_between_trips_mm": {
+      "est": 481.916,
+      "pm": 0.015
+    },
+    "origin_sensor_mm_from_ccw_end": [
+      {
+        "state": "ON",
+        "mm": 19.641,
+        "range_mm": [
+          19.641,
+          19.663
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 2.0,
+        "move": "3"
+      },
+      {
+        "state": "OFF",
+        "mm": 5.25,
+        "range_mm": [
+          5.25,
+          5.274
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 2.0,
+        "move": "3"
+      }
+    ]
+  },
+  "y": {
+    "measured_at": "2026-12-17T17:21:34",
+    "ip": "192.168.0.2",
+    "ccw_end_pulse": -532554,
+    "cw_end_pulse": 442575,
+    "stroke_pulse": 975129,
+    "stroke_mm": 487.565,
+    "pulse_per_mm": 2000,
+    "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
+    "cw_counter_sign": "+",
+    "ccw_limit": "-LIMIT",
+    "cw_limit": "+LIMIT",
+    "coordinate_frame": "power_on",
+    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
+    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 467.6 mm, 저속 구간 20 mm)",
+    "ccw_limit_trip_pulse": {
+      "off": -532520,
+      "on": -532554
+    },
+    "cw_limit_trip_pulse": {
+      "off": 442558,
+      "on": 442576
+    },
+    "overtravel_mm": {
+      "ccw": [
+        0.0,
+        0.017
+      ],
+      "cw": [
+        0.0,
+        0.009
+      ]
+    },
+    "stroke_between_trips_mm": {
+      "est": 487.552,
+      "pm": 0.013
+    },
+    "origin_sensor_mm_from_ccw_end": [
+      {
+        "state": "ON",
+        "mm": 466.632,
+        "range_mm": [
+          466.607,
+          466.632
+        ],
+        "dir": "CW",
+        "speed_mm_s": 2.0,
+        "move": "1"
+      },
+      {
+        "state": "OFF",
+        "mm": 480.937,
+        "range_mm": [
+          480.912,
+          480.937
+        ],
+        "dir": "CW",
+        "speed_mm_s": 2.0,
+        "move": "1"
+      },
+      {
+        "state": "ON",
+        "mm": 480.762,
+        "range_mm": [
+          480.762,
+          480.998
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 20.0,
+        "move": "2"
+      },
+      {
+        "state": "OFF",
+        "mm": 466.57,
+        "range_mm": [
+          466.57,
+          466.802
+        ],
+        "dir": "CCW",
+        "speed_mm_s": 20.0,
+        "move": "2"
+      }
+    ]
+  }
+}

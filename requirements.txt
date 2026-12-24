@@ -1,0 +1,6 @@
+# .venv 패키지 (Python 3.14 64-bit). 다시 만들 때: .venv\Scripts\python.exe -m pip install -r requirements.txt
+RsInstrument==1.132.0
+PyVISA==1.16.2
+numpy==2.5.5
+typing_extensions==4.16.0
+defusedxml==0.7.1
