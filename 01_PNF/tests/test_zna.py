@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-# 가짜 ZNA(pyvisa 세션 수준)로 00_zna_common(RsInstrument 판)·02_xy_scan 의 VNA 부분을 시험한다.
-# RsInstrument 는 진짜 코드를 그대로 쓰고, 그 아래 VISA 세션만 가짜로 바꾼다. 모터·ZNA 에 연결하지 않는다.
+# test_zna.py : 00_zna_common 과 02_raster_step_scan 의 VNA 부분을 가짜 VISA 세션으로 시험한다 (RsInstrument 는 진짜, 모터·ZNA 에 연결하지 않음)
 # 실행 (01_PNF 폴더에서): ..\.venv\Scripts\python.exe -X utf8 tests\test_zna.py
 import sys, os, io, json, time, struct, importlib, contextlib, tempfile, threading, _thread
 
@@ -322,8 +321,8 @@ except KeyboardInterrupt:
 v.close()
 check("close after Ctrl+C restores", FakeRM.last.cont is True and FakeRM.last.fmt == "ASC" and FakeRM.last.closed)
 
-# ---------- 02_xy_scan ----------
-scan = importlib.import_module("02_xy_scan")
+# ---------- 02_raster_step_scan ----------
+scan = importlib.import_module("02_raster_step_scan")
 check("02 looks for the shared modules in 00_Common", os.path.normcase(scan.COMMON_DIR) == os.path.normcase(COMMON))
 check("02 uses the same 00_zna_common / 00_motion_common_pnf objects",
       scan.vna is vna and scan.mc is sys.modules["00_motion_common_pnf"]
@@ -331,11 +330,11 @@ check("02 uses the same 00_zna_common / 00_motion_common_pnf objects",
 srcs = [n for n in os.listdir(MOD) if n.endswith(".py")]
 check("PNF code uses only the PNF motion module, kept once in 00_Common",
       os.path.normcase(os.path.dirname(os.path.abspath(scan.mc.__file__))) == os.path.normcase(COMMON)
-      and len(srcs) >= 4 and not any(n.startswith(("00_motion_common", "00_zna_common")) for n in srcs)
+      and len(srcs) >= 3 and not any(n.startswith(("00_motion_common", "00_zna_common")) for n in srcs)
       and not any("00_motion_common_fsm" in open(os.path.join(MOD, n), encoding="utf-8").read() for n in srcs))
 codes = [os.path.join(d, n) for d in (MOD, COMMON) for n in os.listdir(d) if n.endswith(".py")]
 check("control code never uses the test-only fake_fastech",
-      len(codes) >= 7 and not any("fake_fastech" in open(p, encoding="utf-8").read() for p in codes))
+      len(codes) >= 6 and not any("fake_fastech" in open(p, encoding="utf-8").read() for p in codes))
 tr = importlib.import_module("01_travel_range_test")
 check("01 binds 00_motion_common_pnf names",
       tr.mc is scan.mc and tr.CW == 1 and tr.CCW == 0 and tr.S is tr.mc.S and tr.LIMIT_MASK == tr.mc.LIMIT_MASK

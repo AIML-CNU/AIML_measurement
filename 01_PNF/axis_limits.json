@@ -1,205 +1,194 @@
 {
   "z": {
-    "measured_at": "2026-12-17T17:21:34",
+    "measured_at": "2026-12-30T21:40:55",
     "ip": "192.168.0.4",
-    "ccw_end_pulse": -10011,
-    "cw_end_pulse": 583956,
-    "stroke_pulse": 593967,
-    "stroke_mm": 296.983,
+    "ccw_end_pulse": -40555,
+    "cw_end_pulse": 553427,
+    "stroke_pulse": 593982,
+    "stroke_mm": 296.991,
     "pulse_per_mm": 2000,
     "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
     "cw_counter_sign": "+",
     "ccw_limit": "-LIMIT",
     "cw_limit": "+LIMIT",
-    "coordinate_frame": "power_on",
-    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
-    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 277.0 mm, 저속 구간 20 mm)",
+    "coordinate_frame": "origin",
+    "note": "좌표는 원점 검색 기준 (0 = 원점 센서 자리)",
+    "method": "01 동시 (원점 검색, 원점 센서가 가까운 끝 먼저, 저속 2 / 고속 20 mm/s, 고속 277.0 mm, 저속 구간 20 mm)",
     "ccw_limit_trip_pulse": {
-      "off": -9960,
-      "on": -10008
+      "off": -40525,
+      "on": -40557
     },
     "cw_limit_trip_pulse": {
-      "off": 583899,
-      "on": 583947
+      "off": 553370,
+      "on": 553422
     },
     "overtravel_mm": {
       "ccw": [
-        0.002,
-        0.025
+        0.0,
+        0.015
       ],
       "cw": [
-        0.004,
+        0.003,
         0.029
       ]
     },
     "stroke_between_trips_mm": {
-      "est": 296.954,
-      "pm": 0.024
+      "est": 296.969,
+      "pm": 0.021
     },
     "origin_sensor_mm_from_ccw_end": [
       {
-        "state": "ON",
-        "mm": 6.059,
-        "range_mm": [
-          6.032,
-          6.059
-        ],
-        "dir": "CW",
-        "speed_mm_s": 2.0,
-        "move": "1"
-      },
-      {
         "state": "OFF",
-        "mm": 20.326,
+        "mm": 6.003,
         "range_mm": [
-          20.303,
-          20.326
-        ],
-        "dir": "CW",
-        "speed_mm_s": 2.0,
-        "move": "1"
-      },
-      {
-        "state": "ON",
-        "mm": 20.247,
-        "range_mm": [
-          20.247,
-          20.334
+          6.003,
+          6.025
         ],
         "dir": "CCW",
+        "speed_mm_s": 2.0,
+        "move": "1"
+      },
+      {
+        "state": "ON",
+        "mm": 6.22,
+        "range_mm": [
+          5.988,
+          6.22
+        ],
+        "dir": "CW",
         "speed_mm_s": 20.0,
         "move": "2"
       },
       {
         "state": "OFF",
-        "mm": 6.005,
+        "mm": 20.373,
         "range_mm": [
-          6.005,
-          6.027
+          20.124,
+          20.373
         ],
-        "dir": "CCW",
-        "speed_mm_s": 2.0,
-        "move": "3"
+        "dir": "CW",
+        "speed_mm_s": 20.0,
+        "move": "2"
       }
     ]
   },
   "x": {
-    "measured_at": "2026-12-17T17:21:34",
+    "measured_at": "2026-12-30T21:40:55",
     "ip": "192.168.0.3",
-    "ccw_end_pulse": -436942,
-    "cw_end_pulse": 526919,
-    "stroke_pulse": 963861,
-    "stroke_mm": 481.93,
+    "ccw_end_pulse": -39329,
+    "cw_end_pulse": 924553,
+    "stroke_pulse": 963882,
+    "stroke_mm": 481.941,
     "pulse_per_mm": 2000,
     "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
     "cw_counter_sign": "+",
     "ccw_limit": "-LIMIT",
     "cw_limit": "+LIMIT",
-    "coordinate_frame": "power_on",
-    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
-    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 461.9 mm, 저속 구간 20 mm)",
+    "coordinate_frame": "origin",
+    "note": "좌표는 원점 검색 기준 (0 = 원점 센서 자리)",
+    "method": "01 동시 (원점 검색, 원점 센서가 가까운 끝 먼저, 저속 2 / 고속 20 mm/s, 고속 461.9 mm, 저속 구간 20 mm)",
     "ccw_limit_trip_pulse": {
-      "off": -436897,
-      "on": -436943
+      "off": -39283,
+      "on": -39327
     },
     "cw_limit_trip_pulse": {
-      "off": 526906,
-      "on": 526919
+      "off": 924498,
+      "on": 924551
     },
     "overtravel_mm": {
       "ccw": [
-        0.0,
-        0.022
+        0.001,
+        0.023
       ],
       "cw": [
-        0.0,
-        0.006
+        0.001,
+        0.028
       ]
     },
     "stroke_between_trips_mm": {
-      "est": 481.916,
-      "pm": 0.015
+      "est": 481.915,
+      "pm": 0.024
     },
     "origin_sensor_mm_from_ccw_end": [
       {
-        "state": "ON",
-        "mm": 19.641,
+        "state": "OFF",
+        "mm": 5.269,
         "range_mm": [
-          19.641,
-          19.663
+          5.269,
+          5.293
         ],
         "dir": "CCW",
         "speed_mm_s": 2.0,
-        "move": "3"
+        "move": "1"
+      },
+      {
+        "state": "ON",
+        "mm": 5.508,
+        "range_mm": [
+          5.271,
+          5.508
+        ],
+        "dir": "CW",
+        "speed_mm_s": 20.0,
+        "move": "2"
       },
       {
         "state": "OFF",
-        "mm": 5.25,
+        "mm": 19.875,
         "range_mm": [
-          5.25,
-          5.274
+          19.635,
+          19.875
         ],
-        "dir": "CCW",
-        "speed_mm_s": 2.0,
-        "move": "3"
+        "dir": "CW",
+        "speed_mm_s": 20.0,
+        "move": "2"
       }
     ]
   },
   "y": {
-    "measured_at": "2026-12-17T17:21:34",
+    "measured_at": "2026-12-30T21:40:55",
     "ip": "192.168.0.2",
-    "ccw_end_pulse": -532554,
-    "cw_end_pulse": 442575,
-    "stroke_pulse": 975129,
-    "stroke_mm": 487.565,
+    "ccw_end_pulse": -933245,
+    "cw_end_pulse": 41871,
+    "stroke_pulse": 975116,
+    "stroke_mm": 487.558,
     "pulse_per_mm": 2000,
     "mm_basis": "10000 pulse/rev ÷ 리드 5 mm",
     "cw_counter_sign": "+",
     "ccw_limit": "-LIMIT",
     "cw_limit": "+LIMIT",
-    "coordinate_frame": "power_on",
-    "note": "좌표는 전원을 켠 뒤 기준이라 전원을 끄면 무효. 길이(stroke_pulse)만 유효",
-    "method": "01 세 축 동시 (+끝 먼저, 저속 2 / 고속 20 mm/s, 고속 467.6 mm, 저속 구간 20 mm)",
+    "coordinate_frame": "origin",
+    "note": "좌표는 원점 검색 기준 (0 = 원점 센서 자리)",
+    "method": "01 동시 (원점 검색, 원점 센서가 가까운 끝 먼저, 저속 2 / 고속 20 mm/s, 고속 467.6 mm, 저속 구간 20 mm)",
     "ccw_limit_trip_pulse": {
-      "off": -532520,
-      "on": -532554
+      "off": -933183,
+      "on": -933233
     },
     "cw_limit_trip_pulse": {
-      "off": 442558,
-      "on": 442576
+      "off": 41848,
+      "on": 41871
     },
     "overtravel_mm": {
       "ccw": [
-        0.0,
-        0.017
+        0.006,
+        0.031
       ],
       "cw": [
         0.0,
-        0.009
+        0.011
       ]
     },
     "stroke_between_trips_mm": {
-      "est": 487.552,
-      "pm": 0.013
+      "est": 487.534,
+      "pm": 0.018
     },
     "origin_sensor_mm_from_ccw_end": [
       {
-        "state": "ON",
-        "mm": 466.632,
-        "range_mm": [
-          466.607,
-          466.632
-        ],
-        "dir": "CW",
-        "speed_mm_s": 2.0,
-        "move": "1"
-      },
-      {
         "state": "OFF",
-        "mm": 480.937,
+        "mm": 480.923,
         "range_mm": [
-          480.912,
-          480.937
+          480.898,
+          480.923
         ],
         "dir": "CW",
         "speed_mm_s": 2.0,
@@ -207,10 +196,10 @@
       },
       {
         "state": "ON",
-        "mm": 480.762,
+        "mm": 480.639,
         "range_mm": [
-          480.762,
-          480.998
+          480.639,
+          480.872
         ],
         "dir": "CCW",
         "speed_mm_s": 20.0,
@@ -218,10 +207,10 @@
       },
       {
         "state": "OFF",
-        "mm": 466.57,
+        "mm": 466.459,
         "range_mm": [
-          466.57,
-          466.802
+          466.459,
+          466.707
         ],
         "dir": "CCW",
         "speed_mm_s": 20.0,
