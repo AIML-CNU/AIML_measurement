@@ -23,6 +23,8 @@
                         ROM 저장 없음, #19·#21 은 0 인지 확인만),
                         이동(run_group: 한 축·여러 축에 vel_spec·abs_spec·org_spec(FAS_MoveOriginSingleAxis) 을 거의 동시에
                         보내고 함께 봄, 한 축이라도 이상이면 그 축들을 감속 정지하고 MotionAbort. quiet 이면 정상일 때 출력 없음.
+                        상태 읽기 실패는 abs_spec 이동과 멈춰 있을 때(read_all_retry)만 COMM_RETRY_S(0.5 초) 다시 읽고,
+                        vel_spec·org_spec 은 바로 감속 정지 (코드가 거리 상한을 지키는 이동이라 눈을 감고 가지 않는다).
                         원점 검색은 움직이는 것을 본 뒤의 원점 완료만 받고, 검색 반대쪽으로 max_back 넘게 가거나
                         검색 반대쪽 리미트가 켜지면 감속 정지),
                         리미트 벗어나기(back_off_limits: 리미트가 켜진 축을 반대쪽으로 옮김, 두 리미트 동시 켜짐이면 중단).
@@ -56,9 +58,14 @@
                         끝날 때까지 기다린다 (정지 후 측정). VNA 는 y 입력 전에 연결·확인한다.
                         VNA 는 `vna = import_module("00_zna_common")` 한 줄로 정한다. 02 는 VNA 모듈의 NAME, VnaError,
                         check_settings(), Vna().open()/sweep()/close(), print_info() 만 쓴다 (다른 VNA = 같은 이름의 새 모듈).
-                        복소 S 는 scan_logs\ 의 _sdata.npy ([k, trace, 주파수], 미측정 NaN), 주파수는 _freq_hz.npy.
+                        복소 S 는 scan_logs\ 의 _sdata.npy ([k, S-파라미터, 주파수], 미측정 NaN), 주파수는 _freq_hz.npy.
+                        S-파라미터는 채널에서 읽을 수 있는 것을 모두 저장하고 (이름 순서는 .json 의 vna.params), S11·S12·S21·S22 중
+                        하나라도 없으면 y 입력 전에 중단한다.
+                        이어 하기: RESUME_FILE 에 중단된 기록 이름을 넣으면 끝낸 점 다음부터 같은 파일에 이어 저장한다. 끝낸 점은
+                        파일에서 찾는다 (csv 에 있고 마지막 한 줄의 측정 데이터에 NaN 이 없는 점). 끝난 스캔, 격자·z·VNA 측정 설정이
+                        다른 기록은 이동 전에 거부하고, 격자 중심이 POS_TOL_MM 넘게 다르면 첫 점 전에 중단한다. 실행마다의 내용은 .json 의 runs.
                         기록 scan_logs\ 의 x_mm·y_mm 는 격자 중심 기준 mm 다 (중심의 CCW 끝 기준 위치와
-                        이번 실행의 -LIMIT 정지 위치는 .json 에).
+                        실행마다의 -LIMIT 정지 위치는 .json 에).
                         Z_POS_MM 은 사용자가 정한 50 mm 다.
                         사전 확인은 #0, #25, 알람, 두 리미트 동시 켜짐을 보고 원점 완료 상태를 출력한다 (위치는 범위를 확인할 때 봄).
                         y 의 #25 가 0 이면 y 입력 뒤, 서보 ON 전에 RAM 에 1 을 쓴다 (01·99 도 같음).
@@ -79,7 +86,7 @@ tests/          모터 없이 하는 시험 (위의 제어 코드를 불러 씀,
                 원점 검색 Method 0, RAM 파라미터, shift_pulse 로 다른 위치에서 전원을 켠 상태, power_cycle 로 전원 껐다 켜기,
                 org_limit_reverse 로 원점 검색이 리미트에서 되돌아 찾는 드라이브, wrong_dir 로 #25 값과 달리 실제 회전이 반대인 축).
                 실제 드라이브처럼 #25 는 세 축 모두 0 에서 시작하고, 기준값이 아닌 채로 움직이면 규칙 위반으로 잡는다.
-                test_motion.py (02: 범위 탐색·기록 사용·전원 껐다 켜기·고장, --full 이면 15625 점 전체),
+                test_motion.py (02: 범위 탐색·기록 사용·전원 껐다 켜기·고장·이어 하기, --full 이면 15625 점 전체),
                 test_99.py (99_xy_scan_test·99_origin_search_test), test_stop.py (01·02·99 중단 처리, 리미트에서 멈추지 않는 축),
                 test_zna.py (가짜 VISA 세션으로 00_zna_common·02 의 VNA 부분). 실행 (01_PNF 폴더에서):
                 ..\.venv\Scripts\python.exe -X utf8 tests\<파일>. 차단 확인은 01_PNF, ..\00_Common, ..\00_Common\fastech 의

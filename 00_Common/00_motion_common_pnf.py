@@ -10,6 +10,9 @@
 #   - run_group: 한 축 또는 여러 축에 이동(위치 이동 abs_spec / 리미트까지 속도 이동 vel_spec / 원점 검색 org_spec)을
 #     거의 동시에 보내고 함께 본다. 한 축이라도 이상이면 그 축들을 모두 감속 정지하고 MotionAbort.
 #   - back_off_limits: 리미트가 켜진 축을 반대쪽으로 조금 옮긴다.
+#   - 상태 읽기가 실패하면: 위치 이동(abs_spec)과 멈춰 있을 때는 COMM_RETRY_S 동안 다시 읽고, 계속 실패하면 정지한다
+#     (위치 이동은 드라이브가 목표에서 스스로 멈춘다). 리미트까지 가는 이동과 원점 검색은 코드가 상태를 보며
+#     거리 상한을 지키는 이동이라 한 번만 실패해도 바로 감속 정지한다.
 #   - set_origin_params: 원점 검색 파라미터(#14~#18, origin_params 로 만듦)를 RAM 에만 쓴다 (org_spec 전에).
 #     #19 오프셋·#21 센서 논리는 0 인지 읽어서 확인만 한다.
 #
@@ -86,6 +89,7 @@ STOP_TIMEOUT = 5.0              # 감속 정지 명령 후 정지 확인 최대 
 INPOS_TIMEOUT = 2.0             # 이동이 끝난 뒤 INPOSITION 이 켜지기를 기다리는 시간 (초)
 ARRIVE_TOL_PULSE = 50           # 위치 이동 도착 판정 허용 오차 (pulse, = 0.025 mm)
 TIMEOUT_MARGIN_S = 10.0         # 이동 예상 시간에 더하는 여유 (초)
+COMM_RETRY_S = 0.5              # 상태 읽기가 실패했을 때 다시 읽어 보는 시간 (초). 넘게 계속 실패하면 통신 이상
 LATE_LIMIT_S = 0.3              # 속도 이동이 멈춘 뒤 리미트 비트가 늦게 보이는지 기다리는 시간 (초)
 ORG_JUMP_PULSE = 4000           # 원점 검색 중 한 번 읽을 때 이보다 크게 바뀐 위치는 원점 설정(카운터 변경)으로 보고 이동으로 치지 않음
 SIGN_MIN_MM = 1.0               # 이보다 많이 움직였으면 이동 방향과 위치 카운터 증감이 맞는지 확인
@@ -237,6 +241,16 @@ def read_all(nBdID: int):
     _, in_status, _out, axis_status, cmd, act, pos_err, act_vel, _item = r
     return {"in": in_status, "st": axis_status, "cmd": cmd, "act": act,
             "err": pos_err, "vel": act_vel}
+
+
+def read_all_retry(nBdID: int):
+    """read_all 이 실패하면 COMM_RETRY_S 동안 다시 읽는다 (적어도 한 번 더). 계속 실패하면 None.
+    기다리는 동안 다른 축을 보지 못하므로 모터가 멈춰 있을 때만 쓴다."""
+    s, start = read_all(nBdID), _now()
+    while s is None and _now() - start <= COMM_RETRY_S:
+        time.sleep(POLL_S)
+        s = read_all(nBdID)
+    return s
 
 
 def motion_dir_ok(axis: str, write: bool = False) -> bool:
@@ -520,8 +534,14 @@ def _step_axis(axis: str, x: dict, now: float):
     bd, sp = BOARD_ID[axis], x["sp"]
     s = read_all(bd)
     if s is None:
-        x.update(phase="done", reason="comm")
+        if x["t_fail"] is None:
+            x["t_fail"] = now
+        if sp["kind"] != "abs" or now - x["t_fail"] > COMM_RETRY_S:
+            x.update(phase="done", reason="comm")
         return
+    if x["t_fail"] is not None:
+        print(f"  [알림] {axis}: 상태 읽기가 잠깐 실패했다가 돌아옴 ({now - x['t_fail']:.2f} 초). 계속합니다")
+        x["t_fail"] = None
     st = s["st"]
 
     org = st & S.FFLAG_ORIGINSENSOR
@@ -614,13 +634,13 @@ def run_group(title: str, specs: dict, quiet: bool = False) -> dict:
     group = {a: BOARD_ID[a] for a in specs}
     st = {}
     for a, sp in specs.items():
-        s0 = read_all(BOARD_ID[a])
+        s0 = read_all_retry(BOARD_ID[a])
         if s0 is None:
             stop_all(group)
             raise MotionAbort(f"{title}: {a} 상태 읽기 실패 (시작 전)")
         st[a] = {"sp": sp, "s0": s0, "prev_act": s0["act"], "prev_lim": s0["st"] & LIMIT_MASK,
                  "prev_org": s0["st"] & S.FFLAG_ORIGINSENSOR, "edges": [], "seen": False, "net": 0,
-                 "phase": "run", "reason": None, "hit": 0, "trip": None, "end": None}
+                 "phase": "run", "reason": None, "hit": 0, "trip": None, "end": None, "t_fail": None}
         if not quiet:
             print(f"  {a}: 출발 {s0['act']:+d} pulse, {describe(sp)}")
 
@@ -688,7 +708,7 @@ def back_off_limits(axes, dist_mm: float, mm_s: float, accdec_ms: int) -> list:
     두 리미트가 함께 켜져 있거나 옮긴 뒤에도 리미트가 켜져 있으면 MotionAbort."""
     specs = {}
     for a in axes:
-        s = read_all(BOARD_ID[a])
+        s = read_all_retry(BOARD_ID[a])
         if s is None:
             raise MotionAbort(f"{a}: 상태 읽기 실패")
         lim = s["st"] & LIMIT_MASK

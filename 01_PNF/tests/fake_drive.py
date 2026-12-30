@@ -30,6 +30,10 @@ import time as _real_time
 import types
 from collections import Counter
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "00_Common", "tests"))
+import fake_fastech     # noqa: E402
+fake_fastech.install()  # FASTECH 래퍼가 없는 곳(클라우드)에서만 대체 모듈을 넣는다
+
 FAKE_TAG = "_fake_drive_kind"
 BLOCKED_CALLS = []          # stub 이 막은 진짜 FAS 호출 (name, args). 비어 있어야 정상
 INF = float("inf")
@@ -1248,12 +1252,12 @@ class FakeVna(types.ModuleType):
     스윕마다 가상 시계를 sweep_s 만큼 진행하고 sweeps 에 (시작, 끝, 시작 때 축 상태) 를 남긴다.
     fail_at_sweep=n 이면 n 번째 스윕에서 VnaError."""
 
-    def __init__(self, sim, sweep_s=0.05, n_freq=11, traces=("Trc1",), fail_at_sweep=None, problems=()):
+    def __init__(self, sim, sweep_s=0.05, n_freq=11, params=("S11", "S12", "S21", "S22"), fail_at_sweep=None, problems=(), if_bw_hz=1000.0):
         super().__init__("fake_vna")
         self.NAME = "Fake VNA"
         self.VnaError = type("VnaError", (Exception,), {})
-        self._sim, self.sweep_s, self.n_freq, self.traces = sim, sweep_s, n_freq, tuple(traces)
-        self.fail_at_sweep, self.problems = fail_at_sweep, list(problems)
+        self._sim, self.sweep_s, self.n_freq, self.params = sim, sweep_s, n_freq, tuple(params)
+        self.fail_at_sweep, self.problems, self.if_bw_hz = fail_at_sweep, list(problems), if_bw_hz
         self.sweeps, self.opened, self.closed = [], 0, 0
 
     def check_settings(self):
@@ -1263,7 +1267,7 @@ class FakeVna(types.ModuleType):
         return _FakeVnaInstr(self)
 
     def print_info(self, info):
-        print(f"  장비: {info['idn']}, trace {len(info['traces'])}, {info['n_freq']} 점, 스윕 {info['sweep_time_s']} s")
+        print(f"  장비: {info['idn']}, S-파라미터 {', '.join(info['params'])}, {info['n_freq']} 점, 스윕 {info['sweep_time_s']} s")
 
 
 class _FakeVnaInstr:
@@ -1277,8 +1281,8 @@ class _FakeVnaInstr:
         m.opened += 1
         freqs = np.linspace(26.5e9, 40e9, m.n_freq)
         self.info = {"resource": "FAKE", "idn": "Fake,VNA,0,0", "channel": 1,
-                     "traces": [{"name": t, "param": "S21"} for t in m.traces], "n_freq": m.n_freq,
-                     "freq_start_hz": float(freqs[0]), "freq_stop_hz": float(freqs[-1]), "if_bw_hz": 1000.0,
+                     "params": list(m.params), "n_freq": m.n_freq,
+                     "freq_start_hz": float(freqs[0]), "freq_stop_hz": float(freqs[-1]), "if_bw_hz": m.if_bw_hz,
                      "power_dbm": -10.0, "sweep_time_s": m.sweep_s, "sweep_count": 1, "timeout_ms": 10000,
                      "display_off": True, "freq_hz": freqs}
         return self.info
@@ -1294,7 +1298,7 @@ class _FakeVnaInstr:
         m.sweeps.append((t0, sim.now, snap))
         if m.fail_at_sweep == n:
             raise m.VnaError(f"fake sweep error at sweep {n}")
-        return np.full((len(m.traces), m.n_freq), complex(n, -n), dtype=np.complex128)
+        return np.full((len(m.params), m.n_freq), complex(n, -n), dtype=np.complex128)
 
     def close(self):
         self.m.closed += 1

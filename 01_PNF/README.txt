@@ -171,14 +171,23 @@ PNF 스캐너 제어 코드
   z 는 x·y 와 같이 움직이지 않고, x·y 가 스캔 밖에서 움직일 때 z 는 Z_SAFE_MM 에 있습니다.
 - 측정: measure_at_point() 가 VNA 스윕 1 회를 하고 끝날 때까지 기다린 뒤 데이터를 읽습니다.
   모터가 멈추고 위치 확인이 끝난 뒤에만 스윕하고, 스윕이 끝나야 다음 이동을 합니다.
-  VNA 는 vna = import_module("00_zna_common") 한 줄로 정해집니다. 주소·채널·trace 는 00_zna_common.py 맨 위에서 정합니다 (6 장).
+  VNA 는 vna = import_module("00_zna_common") 한 줄로 정해집니다. 주소·채널은 00_zna_common.py 맨 위에서 정합니다 (6 장).
+  채널에서 읽을 수 있는 S-파라미터를 모두 저장합니다. S11, S12, S21, S22 중 하나라도 없으면 y 입력 전에 중단합니다.
 - 사전 확인: #0, #25, 알람, 두 리미트가 동시에 켜져 있지 않음 (원점 완료 상태도 출력).
-  USE_VNA 이면 VNA 설정·연결·trace·오류 큐와 디스크 공간도 확인합니다.
+  USE_VNA 이면 VNA 설정·연결·S-파라미터·오류 큐와 디스크 공간도 확인합니다.
 - 이상(리미트, 알람, 위치 오차, 통신 실패, VNA 오류·응답 없음) 또는 Ctrl+C -> 세 축 감속 정지 후 그 자리에 둡니다.
   다시 실행하면 z 부터 Z_SAFE_MM 으로 물립니다 (전원을 껐다 켰으면 범위 탐색부터).
+  통신: 드라이브 상태를 읽지 못하면 0.5 초(COMM_RETRY_S) 동안 다시 읽습니다. 그 안에 돌아오면 [알림] 을 출력하고 계속하고,
+  계속 실패하면 정지합니다. 원점 검색과 리미트까지 가는 이동은 기다리지 않고 바로 정지합니다. 이동 명령이나 VNA 가 실패하면 다시 하지 않고 정지합니다.
   스윕 중에는 모터가 멈춰 있습니다. 스윕을 기다리는 중의 Ctrl+C 는 바로 먹고,
   데이터를 읽는 중이면 그 읽기가 끝난 뒤 먹습니다.
-  출력된 번호를 START_INDEX 에 넣으면 그 점부터 이어서 합니다.
+- 이어 하기: 중단되면 기록 이름이 출력됩니다 (예: scan_20270105_093000). 그 이름을 RESUME_FILE 에 넣고 다시 실행하면
+  끝낸 점 다음부터 같은 csv·_sdata.npy·json 에 이어 저장합니다. 다 끝나면 RESUME_FILE 을 "" 로 돌려놓으세요.
+  - 끝낸 점은 파일에서 찾습니다. 파이썬이 강제로 끝나 마지막 줄이 덜 적혔거나 측정 데이터가 비어 있으면 그 점부터 다시 잽니다.
+  - 움직이기 전에 거부하는 경우: 이미 끝난 스캔, STEP_MM·MARGIN_MM·Z_POS_MM·USE_VNA 가 앞 기록과 다름,
+    VNA 측정 설정(채널, S-파라미터, 주파수 점, IFBW, 전력, 스윕 횟수)이 다름.
+  - 격자 중심이 앞 기록과 POS_TOL_MM 넘게 다르면 첫 점으로 가기 전에 중단합니다 (범위 탐색을 다시 했을 때).
+  - 멈춘 동안 생긴 VNA 드리프트나 케이블·AUT 의 움직임은 코드가 알 수 없습니다. 이어진 자리는 json 의 runs 에 남습니다.
 - 설정 (파일 맨 위)
   STEP_MM 3.7         격자 간격 (x·y 같음)
   MARGIN_MM 10        리미트에서 띄우는 최소 거리
@@ -191,24 +200,24 @@ PNF 스캐너 제어 코드
   FORCE_RANGE False   True 면 범위 기록이 맞아도 범위 탐색을 다시 함
   USE_VNA True        True 면 점마다 VNA 측정, False 면 이동만
   DRY_RUN             True 면 연결·이동 없이 격자와 예상 시간만 출력 (VNA 설정 문제는 알림만)
-  START_INDEX         이 번호의 점부터 시작
+  RESUME_FILE ""      "" 면 새 스캔, 중단된 스캔을 이어 하려면 그 기록 이름
   그 아래 고정값: 첫 점·대기 이동 20 mm/s·300 ms, z 5 mm/s, 리미트 탐색 2 mm/s, 원점 검색 3 / 0.5 mm/s·50 ms,
   고속 구간 20 mm/s·300 ms, 저속 구간 20 mm (20 ~ 100), 탐색 상한 여유 10 mm,
   원점 검색 전·다시 찾기 전 리미트에서 물러나기 BACKOFF_MM 25 mm, 원점 검색 반대쪽 이동 상한 ORG_BACK_MM 30 mm,
   범위 기록 허용 1 mm. 리미트에 닿을 수 있는 속도는 3 mm/s 이하만 받습니다.
 - 기록: scan_logs\scan_날짜_시각.csv
     k (점 번호), ix·iy (격자 번호), x_mm·y_mm (격자 중심 기준 mm), x/y/z_err_um (위치 오차 µm),
-    meas_s (측정에 걸린 초), t_s (경과 초)
+    meas_s (측정에 걸린 초), t_s (그 실행의 스캔 시작부터 경과 초)
   같은 이름의 .json: 설정, 격자 중심(CCW 끝에서 mm), 한 변, 점 수, 상태(running / done / aborted), 마지막으로 끝낸 점,
-    이번 실행의 범위(reference: 축마다 -LIMIT 정지 위치 ccw_end_pulse 와 행정 stroke_pulse),
-    USE_VNA 이면 "vna": 모델(model)·모듈(module), 장비(*IDN?), 주소, 채널, trace 이름과 S-파라미터,
+    runs (실행마다 하나. 이어 하면 늘어남): 시작한 점 start_k, 시각, 상태, 마지막으로 끝낸 점, 설정,
+      범위(reference: 축마다 -LIMIT 정지 위치 ccw_end_pulse 와 행정 stroke_pulse),
+    USE_VNA 이면 "vna": 모델(model)·모듈(module), 장비(*IDN?), 주소, 채널, S-파라미터 이름 params,
     주파수 범위·점 수, IFBW, 전력, 스윕 시간.
   USE_VNA 이면 추가로
-    _sdata.npy    복소 S (complex128), 모양 [점 번호 k, trace, 주파수]. 측정하지 않은 점은 NaN.
-                  점마다 쓰고 줄 끝마다 디스크에 내려씁니다. 15625 점 x trace 1 개 x 201 주파수면 약 50 MB.
+    _sdata.npy    복소 S (complex128), 모양 [점 번호 k, S-파라미터, 주파수]. 측정하지 않은 점은 NaN.
+                  점마다 쓰고 줄 끝마다 디스크에 내려씁니다. 15625 점 x S-파라미터 4 개 x 201 주파수면 약 200 MB.
     _freq_hz.npy  주파수 (Hz)
-  읽기 예: s = numpy.load("..._sdata.npy", mmap_mode="r"); s[k, 0, :] 가 점 k 의 첫 trace.
-  START_INDEX 로 이어 하면 새 파일이 생기고, 그 앞 점들은 NaN 입니다.
+  읽기 예: s = numpy.load("..._sdata.npy", mmap_mode="r"); i = meta["vna"]["params"].index("S21"); s[k, i, :] 가 점 k 의 S21.
 
 
 5. ..\00_Common\00_motion_common_pnf.py : 공용 설정·함수
@@ -217,6 +226,7 @@ PNF 스캐너 제어 코드
   환산(PULSE_PER_REV, LEAD_MM, PULSE_PER_MM), 행정 제원(STROKE_PULSE_REF),
   #25 기준값(EXPECTED_MOTIONDIR)과 RAM 에 써도 되는 축(MOTIONDIR_RAM_AXES = y), 정지·도착 판정 시간과 허용 오차.
 - 함수: connect, check_resolution, read_param, read_all, clear_error_if_any, servo_on,
+  read_all_retry (read_all 이 실패하면 COMM_RETRY_S 동안 다시 읽음. 모터가 멈춰 있을 때만 씀),
   motion_dir_ok (#25 확인. 다르면 y 만, 서보 OFF 일 때 RAM 에 기준값을 쓰고 읽어서 확인),
   stop_all (여러 축: 모든 축에 FAS_MoveStop 을 먼저 보내고 함께 정지 확인 -> 5 초 안에 안 멈춘 축만 FAS_EmergencyStop),
   safe_stop (한 축, 같은 방식), hold_ctrl_c (정지 처리 중 Ctrl+C 를 또 눌러도 처리가 끊기지 않게 함),
@@ -224,7 +234,8 @@ PNF 스캐너 제어 코드
                                    #19 오프셋·#21 센서 논리는 0 인지 확인만),
   run_group (한 축·여러 축에 vel_spec(리미트까지 속도 이동)·abs_spec(위치 이동)·org_spec(원점 검색)을 거의 동시에
              보내고 함께 봄. 한 축이라도 이상이면 그 축들을 모두 감속 정지하고 MotionAbort. quiet 이면 정상일 때 출력 없음.
-             이상 처리로 세우는 중에 Ctrl+C 를 누르면 정지가 끝난 뒤 Ctrl+C 로 나감),
+             이상 처리로 세우는 중에 Ctrl+C 를 누르면 정지가 끝난 뒤 Ctrl+C 로 나감.
+             상태 읽기 실패는 abs_spec 이동만 COMM_RETRY_S 동안 다시 읽고, vel_spec·org_spec 은 바로 정지),
   back_off_limits (리미트가 켜진 축을 반대쪽으로 정한 거리만큼 옮김. 두 리미트가 함께 켜져 있으면 중단),
   이동마다 보내는 가감속 옵션 motion_option·velocity_option.
   01·02·99 는 run_group 으로 움직입니다.
@@ -242,29 +253,36 @@ PNF 스캐너 제어 코드
 - 설정 (파일 맨 위)
   ZNA_RESOURCE   TCPIP::<ZNA IP>::hislip0::INSTR   <ZNA IP> 를 채워야 연결합니다 (지금은 비어 있음)
   CHANNEL 1      스윕할 채널
-  TRACES ("Trc1",)  읽을 trace 이름 (ZNA 화면의 이름, 여러 개 가능, 모두 CHANNEL 에 있어야 함)
+  REQUIRED_PARAMS S11, S12, S21, S22   꼭 있어야 하는 S-파라미터. 하나라도 없으면 측정하지 않음
   TIMEOUT_MS 10000  VISA 타임아웃 (일반 명령·데이터 읽기). 스윕 완료 대기 한도 = max(이 값, 스윕 시간 x 스윕 수 x 2 + 5 초)
   DISPLAY_OFF True  측정 중 ZNA 화면 갱신을 끔 (매뉴얼: 측정이 빨라짐)
 - 통신: R&S 공식 RsInstrument (PyVISA 위에서 동작) -> R&S VISA -> LAN HiSLIP.
   RsInstrument 가 *IDN? 으로 R&S 장비인지 확인하고, 명령마다 *STB? 로 오류 큐를 봐서 오류가 있으면 예외를 냅니다.
 - 측정 조건(주파수, 점 수, IFBW, 전력, 교정, trace 와 S-파라미터)은 ZNA 앞 패널에서 맞춥니다.
   코드는 *RST 를 쓰지 않고 측정 설정을 바꾸지 않습니다. 읽어서 .json 에 기록만 합니다.
-- 연결할 때 (open): RsInstrument 가 viClear, *CLS, *IDN?, *ESE 1, *SRE 0 (상태 보고용) -> trace 목록 확인(CALC<Ch>:PAR:CAT?)
+- S-파라미터: 채널에서 읽을 수 있는 것을 모두 저장합니다. ZNA 는 채널에 trace 로 만들어 둔 S-파라미터를 주고,
+  full n-port 교정이 켜져 있으면 trace 가 없어도 교정한 포트의 S-파라미터를 모두 줍니다 (ZNA 설명서).
+  교정 없이 재려면 ZNA 앞 패널에서 S11, S12, S21, S22 trace 를 모두 만들어 두세요. 코드가 trace 를 만들지는 않습니다.
+  S12·S22 를 재려면 ZNA 가 포트 2 에서도 신호를 내보내야 하므로 S21 만 잴 때보다 스윕이 길어집니다.
+  이 읽기 명령은 실제 ZNA 로 아직 확인하지 않았습니다.
+- 평균(Average) 기능은 읽거나 지우지 않습니다. 켜 두면 앞 점의 스윕이 섞일 수 있는지 실제 장비로 확인하지 않았습니다.
+- 연결할 때 (open): RsInstrument 가 viClear, *CLS, *IDN?, *ESE 1, *SRE 0 (상태 보고용)
+  -> S-파라미터 목록 확인(CALC<Ch>:DATA:CALL:CAT?)
   -> INIT:CONT:ALL OFF(단일 스윕) -> FORM REAL,64 + FORM:BORD SWAP -> 주파수(CALC<Ch>:DATA:STIM?),
   스윕 시간·횟수, IFBW, 전력 읽기 -> SYST:DISP:UPD OFF -> 오류 큐 확인.
 - 점마다 (sweep): "INIT<Ch>:IMM;*OPC" 를 보내고 상태 바이트를 짧은 간격으로 읽어 스윕이 끝날 때까지 기다림
-  -> trace 마다 CALC<Ch>:DATA:TRAC? '<trace>', SDAT (실수·허수, 64-bit little endian 이진).
+  -> CALC<Ch>:DATA:CALL? SDAT 로 모든 S-파라미터를 한 번에 읽음 (실수·허수, 64-bit little endian 이진).
   오류·응답 없음·데이터 길이 이상이면 VnaError -> 02 가 세 축 감속 정지.
 - 끝날 때 (close): device clear, SYST:DISP:UPD ON, FORM ASC, INIT:CONT:ALL ON, 로컬 전환, 연결 닫기
-  (연속 스윕·화면 켬으로 둠. 활성 trace 는 TRACES 의 첫 trace 로 남고, 바이트 순서도 되돌리지 않음).
+  (연속 스윕·화면 켬으로 둠. 활성 trace 는 채널의 첫 trace 로 남고, 바이트 순서도 되돌리지 않음).
 - 단독 실행 (00_zna_common.py): 모터 없이 연결 -> 설정 출력 -> 스윕 1 회 -> 처음·가운데·끝 주파수의 dB·위상 출력.
 - 스캔 중에는 R&S VISA Tester 등 다른 프로그램을 ZNA 에 연결하지 마세요 (명령이 섞임).
 - 다른 VNA 로 바꿀 때: 02 는 VNA 모듈의 아래 이름만 씁니다. 같은 이름을 갖춘 새 모듈(예: 다른 회사 VNA 용)을 만들고
   02_xy_scan.py 의 vna = import_module("00_zna_common") 한 줄에서 모듈 이름만 바꿉니다.
     NAME (장비 이름 문자열), VnaError (예외), check_settings() (연결 없이 찾은 문제 목록),
-    Vna().open() -> info dict (resource, idn, channel, traces [{name, param}], n_freq, freq_start_hz, freq_stop_hz,
+    Vna().open() -> info dict (resource, idn, channel, params ["S11", ...], n_freq, freq_start_hz, freq_stop_hz,
                                if_bw_hz, power_dbm, sweep_time_s, sweep_count, timeout_ms, freq_hz),
-    Vna().sweep() -> complex128 배열 [trace, 주파수], Vna().close(), print_info(info).
+    Vna().sweep() -> complex128 배열 [S-파라미터, 주파수], Vna().close(), print_info(info).
 
 
 7. 99_xy_scan_test.py : 02 의 이동 시험 (VNA 없음)

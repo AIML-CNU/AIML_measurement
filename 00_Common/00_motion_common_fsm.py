@@ -81,16 +81,19 @@ LEAD_MM = {"M1": 10.0, "M2": 10.0}  # 리니어 리드 (사용자 확인). 참�
 PULSE_PER_UNIT = {              # pulse/mm (리니어) 또는 pulse/deg (회전). None = 미입력 -> 이 축은 이동 거부
     "M1": 1000.0,               #   10000 pulse/rev (#0 = 8) ÷ 리드 10 mm, 직결 (사용자 확인)
     "M2": 1000.0,
-    "M3": None,
-    "M4": None,
-    "M5": None,
+    "M3": 5000.0,               #   10000 pulse/rev (#0 = 8) x 웜 기어 180 ÷ 360 도 (사용자가 25000 pulse 에 5 도 확인)
+    "M4": 5000.0,
+    "M5": 8000.0,               #   16000 pulse/rev (#0 = 16000) x 웜 기어 180 ÷ 360 도 (01_range_test_m5 로 두 번 잰 8000.8, 7999.1 (± 1.6) 과 맞음)
+}
+ZERO_FROM_ORIGIN_PULSE = {      # 드라이브 원점 검색으로 찾은 원점 -> 실제 0 도 (pulse). 적힌 축만 앎
+    "M5": -80000,               #   -10 도. 사용자가 원점 검색 뒤 80000 pulse 를 decrease 하면 0 도에 오는 것을 확인
 }
 EXPECTED_RESOLUTION = {         # 드라이브 #0 기준값 (드라이브에서 읽은 값). 다르면 check_drive 가 False
     "M1": 8, "M2": 8, "M3": 8, "M4": 8,     #   8 = 10000 pulse/rev (GUI 설명 파일의 0~8 표)
-    "M5": 16000,                            #   0~8 표 밖의 값. pulse/rev 로 읽히는지는 미확인
+    "M5": 16000,                            #   0~8 표 밖의 값. 모터(EzM2-28L-D) 엔코더 16000 pulse/rev 와 같음
 }
 EXPECTED_MOTIONDIR = {          # 드라이브 #25 회전 방향 기준값 (드라이브에서 읽은 값). 다르면 check_drive 가 False
-    "M1": 0, "M2": 0, "M3": 0, "M4": 0, "M5": 0,   # CW 가 각 축에서 어느 쪽인지는 미확인
+    "M1": 0, "M2": 0, "M3": 0, "M4": 0, "M5": 0,   # CW(+pulse) 가 어느 쪽인지는 02_FSM\CLAUDE.md 에 있음
 }
 STROKE_PULSE_REF = {            # 리미트 사이 행정 제원 (pulse). None = 미측정 (01_range_test_* 로 채움)
     "M1": 571520,               #   = 571.520 mm (01_range_test_m1m2 측정)
@@ -114,6 +117,14 @@ SERVO_ON_TIMEOUT = 3.0          # 서보 ON 완료 대기 최대 시간 (초)
 ALARM_RESET_TIMEOUT = 1.0       # 알람 리셋 후 에러 비트가 꺼지기를 기다리는 시간 (초)
 STOP_TIMEOUT = 5.0              # 감속 정지 명령 후 정지 확인 최대 대기 시간 (초)
 INPOS_TIMEOUT = 2.0             # 이동이 끝난 뒤 INPOSITION 이 켜지기를 기다리는 시간 (초)
+ORG_AXES = ("M5",)              # 원점 검색을 해도 되는 축 (사용자 지정). 다른 축은 방향과 센서 구간을 확인하지 않음
+ORG_PPS = 50000                 # 원점 검색 앞뒤로 도는 속도이자 드라이브 #14 원점 속도의 상한 (pps, 사용자 지정)
+ORG_MAX_PULSE = 3200000         # 원점 검색에서 회전 한 번에 이만큼 가도 센서를 못 만나면 감속 정지 (M5 한 바퀴 2880000 보다 조금 김)
+ORG_BACK_PULSE = 20000          # 원점 검색이 반대쪽으로 이보다 멀리 가면 감속 정지 (M5 2.5 도)
+ORG_CHATTER_PULSE = 5000        # 원점 센서가 바뀐 뒤 이 거리 안에서 또 바뀌면 떨림으로 봄
+ORG_ZERO_TOL_PULSE = 2000       # 원점 검색이 끝났을 때 위치가 0 에서 이만큼 넘게 벗어나 있으면 이상
+ORG_ACCDEC_MS = 300             # 센서가 꺼진 자리로 갈 때의 가감속 시간 (원점 검색 자체는 드라이브의 #16)
+ORG_JUMP_PULSE = 20000          # 원점 검색 중 한 번 읽을 때 이보다 크게 바뀐 위치는 원점 설정(카운터 변경)으로 보고 이동으로 치지 않음
 ARRIVE_TOL_PULSE = 50           # 위치 이동 도착 판정 허용 오차 (pulse)
 TIMEOUT_MARGIN_S = 10.0         # 이동 예상 시간에 더하는 여유 (초)
 LATE_LIMIT_S = 0.3              # 속도 이동이 멈춘 뒤 리미트 비트가 늦게 보이는지 기다리는 시간 (초)
@@ -136,7 +147,11 @@ REASON_TEXT = {
     "stopped": "드라이브가 스스로 멈춤 (목표 도착도 새 리미트도 아님 - 알람/E-Stop 입력/상태 확인)",
     "comm": "통신(상태 읽기) 실패로 감속 정지",
     "cmd_fail": "이동 명령 실패 (응답만 실패했을 수 있어 감속 정지를 보냄)",
-    "max_travel": "탐색 상한까지 가도 리미트가 없어 감속 정지",
+    "max_travel": "탐색 상한까지 가도 찾지 못해 감속 정지",
+    "until": "찾던 곳을 지나 감속 정지",
+    "origin": "원점 검색 완료",
+    "org_back": "원점 검색이 정한 방향과 반대로 가서 감속 정지",
+    "org_fail": "원점 검색이 끝났지만 원점 완료(ORIGINRETOK)가 켜지지 않음 (움직이지 않았거나 센서 이상)",
     "missed": "멈췄지만 목표 위치와 다름",
     "alarm": "알람 비트가 켜짐",
     "estop": "감속 정지가 듣지 않아 비상 정지함",
@@ -352,12 +367,15 @@ def servo_on(nBdID: int) -> bool:
 
 
 # ------------------------- 정지 -------------------------
+RUNNING = S.FFLAG_MOTIONING | S.FFLAG_ORIGINRETURNING     # 둘 다 꺼져야 멈춘 것 (원점 검색은 단계 사이에 MOTIONING 이 꺼질 수 있음)
+
+
 def wait_stopped(nBdID: int, timeout: float = STOP_TIMEOUT) -> bool:
     start = _now()
     while _now() - start < timeout:
         time.sleep(POLL_S)
         result, axis_status = FAS_GetAxisStatus(nBdID)
-        if result == FMM_OK and not (axis_status & S.FFLAG_MOTIONING):
+        if result == FMM_OK and not (axis_status & RUNNING):
             return True
     return False
 
@@ -410,7 +428,7 @@ def stop_all(axes: dict, quiet: bool = False, reraise: bool = True) -> bool:
 
         def stopped(bd):
             r = call(lambda: FAS_GetAxisStatus(bd))
-            return r is not None and r[0] == FMM_OK and not (r[1] & S.FFLAG_MOTIONING)
+            return r is not None and r[0] == FMM_OK and not (r[1] & RUNNING)
 
         sent = {n: call(lambda bd=bd: FAS_MoveStop(bd) == FMM_OK, False) for n, bd in axes.items()}
         waiting, start = dict(axes), _now()
@@ -647,8 +665,27 @@ def abs_spec(axis: str, start_act: int, target: int, speed: float, accel_ms: int
             "dist": dist, "timeout": dist / p * 1.5 + (accel_ms + decel_ms) / 1000 + TIMEOUT_MARGIN_S}
 
 
+def abs_pulse_spec(axis: str, start_act: int, target: int, speed_pps: int, accdec_ms: int, **extra) -> dict:
+    """환산값 없이 pulse 와 pps 로 만드는 위치 이동 명령. extra 로 "until" 을 넣을 수 있다 (run_group 참고)."""
+    dist = abs(target - start_act)
+    return {"axis": axis, "kind": "abs", "target": int(target), "pps": int(speed_pps), "accel": accdec_ms, "decel": accdec_ms,
+            "dist": dist, "timeout": dist / speed_pps * 1.5 + TIMEOUT_MARGIN_S, **extra}
+
+
+def org_spec(axis: str, direction: int, org_pps: int, max_travel: int, max_back: int) -> dict:
+    """원점 검색 (FAS_MoveOriginSingleAxis). 드라이브에 들어 있는 #14 ~ #21 대로 움직인다. 부르는 쪽이 먼저 읽어 확인하고
+    #14 를 org_pps, #18 방향을 direction(CW/CCW)으로 넘긴다. 시작점에서 max_travel(pulse) 만큼 가거나 direction 의 반대쪽으로
+    max_back 넘게 가면 감속 정지. 원점 센서가 켜진 자리에서 시작하면 드라이브가 반대쪽으로 돌아 센서를 벗어나므로, 꺼진 자리에서 부른다.
+    리미트가 켜지면 이상으로 보고 멈춘다 (리미트가 없는 회전축용)."""
+    return {"axis": axis, "kind": "org", "dir": direction, "pps": int(org_pps), "max_travel": int(max_travel),
+            "sign": 1 if direction == CW else -1, "max_back": int(max_back),
+            "timeout": max_travel / org_pps * 1.5 + 60 + TIMEOUT_MARGIN_S}      # 60 s: 센서 경계 정밀 접근 몫
+
+
 def describe(sp: dict) -> str:
     a = sp["axis"]
+    if sp["kind"] == "org":
+        return f"원점 검색 {dir_name(sp['dir'])} {sp['pps']} pps (최대 {sp['max_travel']} pulse)"
     if not has_scale(a):            # 환산값을 재는 코드가 pulse 로 직접 만든 명령 (abs_spec·vel_spec 은 환산값 없이는 못 만듦)
         return f"목표 {sp['target']:+d} pulse 로 {sp['pps']} pps 위치 이동 ({sp['dist']} pulse)"
     speed = round(sp["pps"] / scale(a), 3)
@@ -662,7 +699,9 @@ def _is_ok(x: dict) -> bool:
     sp = x["sp"]
     if sp["kind"] == "vel":
         return x["reason"] == "limit" and x["hit"] == sp["expect"]
-    return x["reason"] == "arrived"
+    if sp["kind"] == "org":
+        return x["reason"] == "origin"
+    return x["reason"] in ("arrived", "until")           # until = 명령에 넣은 조건이 되어 일부러 세운 것
 
 
 def result_text(x: dict) -> str:
@@ -673,15 +712,16 @@ def result_text(x: dict) -> str:
     if x["reason"] == "limit":
         txt += f" ({limit_text(x['hit'])})"
     if end is not None:
-        d = end["act"] - x["s0"]["act"]
+        # 원점 검색은 위치 카운터를 다시 정하므로 순 이동을 따로 센다
+        d = x["net"] if x["sp"]["kind"] == "org" else end["act"] - x["s0"]["act"]
         txt += f", 정지 {end['act']:+d} pulse, 이동 {fmt_pos(a, d)}"
     return txt
 
 
 def _bad_text(axis: str, x: dict) -> str:
     sp = x["sp"]
-    if x["reason"] == "limit" and sp["kind"] == "abs":
-        return f"{axis} 위치 이동 중 {limit_text(x['hit'])} 에 닿음"
+    if x["reason"] == "limit" and sp["kind"] != "vel":
+        return f"{axis} {'원점 검색' if sp['kind'] == 'org' else '위치 이동'} 중 {limit_text(x['hit'])} 에 닿음"
     if x["reason"] == "limit":
         return (f"{axis} 예상과 다른 리미트 ({limit_text(x['hit'])}, 예상 {limit_text(sp['expect'])}). "
                 "배선이나 방향 설정을 확인하세요")
@@ -712,9 +752,12 @@ def _step_axis(axis: str, x: dict, now: float):
     lim = st & LIMIT_MASK
     new = lim & ~x["prev_lim"]
     x["prev_lim"] = lim
-    moving = bool(st & S.FFLAG_MOTIONING)
+    org_search = sp["kind"] == "org"
+    moving = bool(st & RUNNING)
     if moving:
         x["seen"] = True
+    if org_search and abs(s["act"] - x["prev_act"]) <= ORG_JUMP_PULSE:    # 원점 설정으로 카운터가 바뀐 순간은 뺀다
+        x["net"] += s["act"] - x["prev_act"]
 
     if x["phase"] == "run":
         if new:
@@ -726,6 +769,15 @@ def _step_axis(axis: str, x: dict, now: float):
         elif sp["kind"] == "vel" and abs(s["act"] - x["s0"]["act"]) >= sp["max_travel"]:
             x["reason"] = "max_travel"
             _begin_stop(bd, x, now)
+        elif org_search and x["net"] * sp["sign"] >= sp["max_travel"]:
+            x["reason"] = "max_travel"
+            _begin_stop(bd, x, now)
+        elif org_search and -x["net"] * sp["sign"] > sp["max_back"]:
+            x["reason"] = "org_back"
+            _begin_stop(bd, x, now)
+        elif sp.get("until") and sp["until"](x):     # 부르는 쪽이 넣은 조건 (예: 원점 센서를 다시 만남)
+            x["reason"] = "until"
+            _begin_stop(bd, x, now)
         elif now > sp["timeout"]:
             x["reason"] = "timeout"
             _begin_stop(bd, x, now)
@@ -734,6 +786,9 @@ def _step_axis(axis: str, x: dict, now: float):
             x["last_moving_act"] = x["prev_act"]
     elif x["phase"] == "stopping":
         if not moving:
+            if x["reason"] == "until" and (new or st & (ALARM_MASK | S.FFLAG_ERRORALL)):    # 세우는 사이에 생긴 이상
+                x["reason"] = "alarm" if st & (ALARM_MASK | S.FFLAG_ERRORALL) else "limit"
+                x["hit"] = new
             x.update(phase="done", end=s)
         elif now - x["t_stop"] > STOP_TIMEOUT:   # 재전송이 계속 실패해도 여기로 온다
             print(f"  [경고] {axis}: 감속 정지가 확인되지 않음 -> FAS_EmergencyStop (마지막 수단)")
@@ -743,15 +798,22 @@ def _step_axis(axis: str, x: dict, now: float):
             end = read_all(bd)
             if end is None:
                 x["reason"] = "comm"
-            elif end["st"] & S.FFLAG_MOTIONING:
+            elif end["st"] & RUNNING:
                 x["reason"] = "no_stop"
-            elif x["reason"] == "limit":             # 비상 정지까지 간 축을 정상(리미트 도착)으로 넘기지 않는다
+            elif x["reason"] in ("limit", "until"):  # 비상 정지까지 간 축을 정상으로 넘기지 않는다
                 x["reason"] = "estop"
             x.update(phase="done", end=end)
         elif not x.get("stop_sent"):
             _begin_stop(bd, x, x["t_stop"])      # 감속 정지가 통신 실패로 안 갔으면 다시 보냄
     elif x["phase"] == "settle":
-        if sp["kind"] == "vel":
+        if org_search:
+            if moving:                            # 다음 단계로 다시 움직임
+                x["phase"] = "run"
+            elif st & S.FFLAG_ORIGINRETOK and x["seen"] and now - x["t_stop"] > LATE_LIMIT_S:   # 단계 사이의 짧은 멈춤이 아님
+                x.update(phase="done", end=s, reason="origin")
+            elif now - x["t_stop"] > INPOS_TIMEOUT:
+                x.update(phase="done", end=s, reason="org_fail")
+        elif sp["kind"] == "vel":
             late = lim & ~(x["s0"]["st"] & LIMIT_MASK)
             if late:                              # 멈춘 뒤에야 리미트가 보임
                 x.update(phase="done", end=s, reason="limit", hit=late,
@@ -766,7 +828,8 @@ def _step_axis(axis: str, x: dict, now: float):
 
 
 def run_group(title: str, specs: dict) -> dict:
-    """여러 축에 이동 명령을 거의 동시에 보내고, 모든 축이 끝날 때까지 함께 본다. specs = {축 이름: vel_spec/abs_spec}.
+    """여러 축에 이동 명령을 거의 동시에 보내고, 모든 축이 끝날 때까지 함께 본다. specs = {축 이름: vel_spec/abs_spec/org_spec}.
+    abs 명령에 "until" (축 상태 dict -> bool) 을 넣으면 True 가 되는 순간 감속 정지하고 reason "until" 로 끝낸다.
     한 축이라도 이상이면 즉시 그 축들을 모두 감속 정지(stop_all)하고 MotionAbort.
     정상이면 축별 결과 dict {sp, s0, end, reason, hit, trip, edges, ...}.
     Ctrl+C(KeyboardInterrupt)는 잡지 않는다 (부르는 쪽이 축들을 세운다)."""
@@ -782,7 +845,7 @@ def run_group(title: str, specs: dict) -> dict:
             stop_all(group, reraise=False)
             raise MotionAbort(f"{title}: {a} 상태 읽기 실패 (시작 전)")
         st[a] = {"sp": sp, "s0": s0, "prev_act": s0["act"], "prev_lim": s0["st"] & LIMIT_MASK,
-                 "prev_org": s0["st"] & S.FFLAG_ORIGINSENSOR, "edges": [], "seen": False,
+                 "prev_org": s0["st"] & S.FFLAG_ORIGINSENSOR, "edges": [], "seen": False, "net": 0,
                  "phase": "run", "reason": None, "hit": 0, "trip": None, "end": None}
         print(f"  {a}: 출발 {s0['act']:+d} pulse, {describe(sp)}")
 
@@ -792,6 +855,9 @@ def run_group(title: str, specs: dict) -> dict:
         if sp["kind"] == "vel":
             rc = FAS_MoveVelocityEx(bd, int(sp["pps"]), sp["dir"], velocity_option(sp["accel"]))
             name = "FAS_MoveVelocityEx"
+        elif sp["kind"] == "org":
+            rc = FAS_MoveOriginSingleAxis(bd)
+            name = "FAS_MoveOriginSingleAxis"
         else:
             rc = FAS_MoveSingleAxisAbsPosEx(bd, int(sp["target"]), int(sp["pps"]),
                                             motion_option(sp["accel"], sp["decel"]))
@@ -886,6 +952,62 @@ PARAMS_TO_SHOW = (              # (번호, 이름). 번호는 MOTION_EziSERVO2_D
     (SERVO2_ORGMETHOD, "원점 방법"),
     (SERVO2_ORGDIR, "원점 방향 (0 CW, 1 CCW)"),
 )
+
+
+# 원점 검색 설정 중 이 값이 아니면 원점 검색을 하지 않는 것: 번호 -> (이름, 값)
+ORG_EXPECT = {
+    SERVO2_ORGMETHOD: ("원점 방법 (0 = 원점 센서)", 0),
+    SERVO2_ORGDIR: ("원점 방향 (0 = CW, + 방향)", 0),
+    SERVO2_ORGOFFSET: ("원점 오프셋", 0),
+    SERVO2_ORGPOSITIONSET: ("원점 위치값", 0),
+    SERVO2_ORGSENSORLOGIC: ("원점 센서 논리", 0),
+}
+
+
+def org_speed(axis: str) -> int:
+    """원점 검색 설정을 읽어 확인하고 #14 원점 속도(pps)를 돌려준다 (이동 없음, 쓰지 않음). 쓸 수 없으면 MotionAbort."""
+    if axis not in ORG_AXES:
+        raise MotionAbort(f"{axis}: 원점 검색은 {', '.join(ORG_AXES)} 만 합니다")
+    bd = BOARD_ID[axis]
+    for no, (name, want) in ORG_EXPECT.items():
+        v = read_param(bd, no)
+        if v != want:
+            raise MotionAbort(f"{axis}: #{no} {name} = {v} (기준 {want}). 이 설정으로는 원점 검색을 하지 않습니다")
+    speed, slow = read_param(bd, SERVO2_ORGSPEED), read_param(bd, SERVO2_ORGSEARCHSPEED)
+    if not speed or not slow:
+        raise MotionAbort(f"{axis}: 원점 검색 속도(#14, #15)를 읽지 못했습니다")
+    if speed > ORG_PPS:
+        raise MotionAbort(f"{axis}: #14 원점 속도 = {speed} pps 가 {ORG_PPS} 보다 빠릅니다. GUI 에서 낮춘 뒤 다시 실행하세요")
+    return speed
+
+
+def find_origin(axis: str) -> int:
+    """+ 방향으로 돌아 원점을 찾고 멈춘 위치(0 근처, pulse)를 돌려준다. 끝나면 드라이브의 위치 카운터는 원점이 0 이다.
+    서보가 켜져 있어야 하고, 축이 최대 한 바퀴 남짓 돌아도 되는지는 부르는 쪽이 확인한다. 이상이면 세우고 MotionAbort.
+    원점 센서가 켜진 자리에서 원점 검색을 부르면 드라이브가 - 방향으로 거의 한 바퀴를 돌므로, 먼저 + 방향으로 꺼진 자리까지 간다."""
+    def read() -> dict:
+        s = read_all(BOARD_ID[axis])
+        if s is None:
+            raise MotionAbort(f"{axis}: 상태 읽기 실패")
+        return s
+
+    def off(x: dict) -> bool:                    # 꺼진 뒤 ORG_CHATTER_PULSE 넘게 갔으면 떨림이 아니다
+        return bool(x["edges"]) and not x["edges"][-1][0] and x["prev_act"] - x["edges"][-1][1] > ORG_CHATTER_PULSE
+
+    speed, s = org_speed(axis), read()
+    if s["st"] & S.FFLAG_ORIGINSENSOR:
+        r = run_group(f"{axis} + 방향으로 원점 센서가 꺼지는 자리까지",
+                      {axis: abs_pulse_spec(axis, s["act"], s["act"] + ORG_MAX_PULSE, ORG_PPS, ORG_ACCDEC_MS, until=off)})[axis]
+        if r["reason"] != "until":
+            raise MotionAbort(f"{axis}: {ORG_MAX_PULSE} pulse 를 도는 동안 원점 센서가 꺼지지 않았습니다. 센서 배선을 확인하세요")
+        if read()["st"] & S.FFLAG_ORIGINSENSOR:
+            raise MotionAbort(f"{axis}: 센서가 꺼진 구간이 좁아서 그 안에 멈추지 못했습니다. 원점 검색이 반대쪽으로 돌 수 있어 중단합니다")
+    act = run_group(f"{axis} 원점 검색 (+ 방향)",
+                    {axis: org_spec(axis, CW, speed, ORG_MAX_PULSE, ORG_BACK_PULSE)})[axis]["end"]["act"]
+    if abs(act) > ORG_ZERO_TOL_PULSE:
+        raise MotionAbort(f"{axis}: 원점 검색이 끝났는데 위치가 {act:+d} pulse 입니다 (0 이어야 함)")
+    print(f"  원점을 찾았습니다. 지금 위치 {act:+d} pulse")
+    return act
 
 
 def show_axis(axis: str):

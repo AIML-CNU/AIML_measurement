@@ -10,7 +10,7 @@
 #   대상 Air = 시편 없음, PEC = 금속판, FSS = 시편 (RIS 도 이 폴더. MATLAB 코드가 이 이름으로 읽음)
 # [파일]  이름 끝의 _FSS 는 대상과 관계없이 늘 붙습니다 (이전 데이터와 같음)
 #   Freq_FSS.mat          freq_data        Hz
-#   S21_MagdB_FSS.mat     S21_mag_dB_data  dB       (S11, S12, S22 도 같은 방식. VNA 모듈의 TRACES 에 적은 trace 만 저장)
+#   S21_MagdB_FSS.mat     S21_mag_dB_data  dB       (S11, S12, S22 도 같은 방식)
 #   S21_Phase_FSS.mat     S21_phase_data   deg, -180 ~ 180
 #   Freq_FSS.txt, S21_MagdB_FSS.txt, S21_Phase_FSS.txt   쉼표로 나눈 한 줄
 #   .mat 은 MATLAB 5.0 형식이고 변수마다 1x1 cell 안에 1xN double 이 들어 있습니다.

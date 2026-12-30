@@ -7,7 +7,9 @@ import sys, os, io, json, time, struct, importlib, contextlib, tempfile, threadi
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(HERE)
 COMMON = os.path.join(os.path.dirname(os.path.dirname(HERE)), "00_Common")     # 00_motion_common_pnf, 00_zna_common
-sys.path[:0] = [MOD, COMMON]
+sys.path[:0] = [MOD, COMMON, os.path.join(COMMON, "tests")]
+import fake_fastech
+fake_fastech.install()      # FASTECH 래퍼가 없는 곳(클라우드)에서만 대체 모듈을 넣는다
 import RsInstrument      # .venv 의 것
 print("python", sys.executable, "| RsInstrument", RsInstrument.__version__, RsInstrument.__file__)
 
@@ -21,7 +23,8 @@ vna = importlib.import_module("00_zna_common")
 
 N_F = 11
 FREQS = np.linspace(26.5e9, 40e9, N_F)
-TRUTH = {"TRC1": np.exp(1j * np.linspace(0, 3, N_F)) * 0.5, "TRC2": np.linspace(0.1, 0.2, N_F) - 0.3j}
+TRUTH = {f"S{i}{j}": np.exp(1j * np.linspace(0, 3, N_F) * i) * 0.1 * j + 0.01j for i in (1, 2, 3) for j in (1, 2, 3)}
+FOUR = ["S11", "S12", "S21", "S22"]
 OK_IDN = "Rohde-Schwarz,ZNA43-4Port,1332450064123456,3.30"
 
 
@@ -161,10 +164,11 @@ class FakeZNA:
             self.sweeping = True
             dur = float("inf") if cfg.get("hang_at_sweep") == self.sweeps else cfg.get("sweep_s", 0.05)
             self.sweep_end = time.monotonic() + dur
-        elif u.startswith("CALC1:DATA:TRAC? "):
-            name = c.split("'")[1].upper()
-            z = TRUTH[name]
-            v = np.empty(2 * N_F)
+        elif u == "CALC1:DATA:CALL:CAT?":
+            self._say(cfg.get("sparams", "'S11,S12,S21,S22'"))
+        elif u == "CALC1:DATA:CALL? SDAT":      # 목록 순서대로 S-파라미터마다 (실수, 허수) x 주파수
+            z = np.concatenate([TRUTH[p] for p in cfg.get("sparams", "'S11,S12,S21,S22'").strip("'").split(",")])
+            v = np.empty(2 * z.size)
             v[0::2], v[1::2] = z.real, z.imag
             if cfg.get("short_data"):
                 v = v[:-2]
@@ -223,35 +227,36 @@ def expect_error(label, fn, text, exc=vna.VnaError):
 # ---------- zna_common ----------
 check("placeholder resource is reported", any("ZNA_RESOURCE" in e for e in vna.check_settings()))
 vna.ZNA_RESOURCE = "TCPIP::10.0.0.99::hislip0::INSTR"
-vna.TRACES = ("Trc1", "trc2")
 check("settings ok after filling resource", vna.check_settings() == [])
-check("catalog parse", vna.parse_catalog("'CH4TR1,S11,CH4TR2,S12'\n") == {"CH4TR1": "S11", "CH4TR2": "S12"})
-check("duplicate traces reported", (setattr(vna, "TRACES", ("Trc1", "TRC1")), vna.check_settings())[1] != [])
-vna.TRACES = ("Trc1", "trc2")
+check("list parse", vna.parse_list("'S11, S12'\n") == ["S11", "S12"] and vna.parse_list("''") == [])
+check("all four S-parameters are required", vna.REQUIRED_PARAMS == tuple(FOUR))
+for wrong in ("S21", (), ("Trc1",)):
+    vna.REQUIRED_PARAMS = wrong
+    check(f"REQUIRED_PARAMS = {wrong!r} reported", any("REQUIRED_PARAMS" in e for e in vna.check_settings()))
+vna.REQUIRED_PARAMS = tuple(FOUR)
 
 use_fake()
 v = vna.Vna()
 info = v.open()
 dev = FakeRM.last
 check("R&S VISA selected", str(FakeRM.selected).strip("'\"").lower() == "rs")
-check("open info", info["n_freq"] == N_F and info["traces"][1]["param"] == "S11" and info["timeout_ms"] == 10000
+check("open info", info["n_freq"] == N_F and info["params"] == FOUR and info["timeout_ms"] == 10000
       and info["idn"] == OK_IDN and np.allclose(info["freq_hz"], FREQS) and info["sweep_time_s"] == 0.05)
 log = dev.log
 check("no *RST sent", not any("*RST" in m.upper() for m in log))
 check("INIT:CONT:ALL OFF before STIM", log.index("INIT:CONT:ALL OFF") < log.index("CALC1:DATA:STIM?"))
 check("STIM read as REAL,64 little endian", log.index("FORM REAL,64") < log.index("CALC1:DATA:STIM?")
       and log.index("FORM:BORD SWAP") < log.index("CALC1:DATA:STIM?"))
-check("display off, single sweep", dev.disp is False and dev.cont is False and dev.sel == "'Trc1'")
+check("display off, single sweep", dev.disp is False and dev.cont is False and dev.sel == "'TRC1'")
 n0 = len(log)
 s = v.sweep()
-check("sweep shape", s.shape == (2, N_F) and s.dtype == np.complex128)
-check("sweep values trace1 (exact)", np.array_equal(s[0], TRUTH["TRC1"]))
-check("sweep values trace2 (exact)", np.array_equal(s[1], TRUTH["TRC2"]))
+check("sweep shape", s.shape == (4, N_F) and s.dtype == np.complex128)
+check("sweep values of S11, S12, S21, S22 (exact)", all(np.array_equal(s[i], TRUTH[p]) for i, p in enumerate(FOUR)))
 new = log[n0:]
 check("sweep: INIT1:IMM;*OPC then data", "INIT1:IMM;*OPC" in new
-      and new.index("INIT1:IMM;*OPC") < new.index("CALC1:DATA:TRAC? 'Trc1', SDAT") < new.index("CALC1:DATA:TRAC? 'trc2', SDAT"))
+      and new.index("INIT1:IMM;*OPC") < new.index("CALC1:DATA:CALL? SDAT") and sum("DATA:" in m for m in new) == 1)
 check("sweep waited for completion", dev.sweeps == 1 and not dev.sweeping)
-check("error queue polled after each command", new.count("*STB?") >= 3)
+check("error queue polled after each command", new.count("*STB?") >= 2)
 v.close()
 check("close restores", dev.cont is True and dev.fmt == "ASC" and dev.disp is True and log[-2:] == ["<GTL>", "<close>"])
 v.close()  # 두 번 불러도 됨
@@ -263,8 +268,19 @@ t0 = time.monotonic(); v.sweep(); dt = time.monotonic() - t0
 check(f"sweep wait overhead small ({dt:.3f} s for 0.2 s sweep)", 0.2 <= dt < 0.3)
 v.close()
 
+for label, order in (("other order", "S21,S11,S22,S12"), ("S21 twice", "S21,S11,S21,S22,S12"),
+                     ("3-port calibration", "S11,S12,S13,S21,S22,S23,S31,S32,S33")):
+    use_fake({"sparams": f"'{order}'"})
+    v = vna.Vna(); info2 = v.open(); s2 = v.sweep()
+    check(f"{label}: every S-parameter once, each row holds its own values",
+          sorted(info2["params"]) == sorted(set(order.split(","))) and s2.shape == (len(info2["params"]), N_F)
+          and all(np.array_equal(s2[i], TRUTH[p]) for i, p in enumerate(info2["params"])))
+    v.close()
+
 for label, cfg, text in (
-        ("missing trace", {"catalog": "'TRC1,S21'"}, "trc2"),
+        ("only S21 available", {"sparams": "'S21'"}, "S11, S12, S22 를 읽을 수 없습니다"),
+        ("no S-parameter available", {"sparams": "''"}, "없음"),
+        ("no trace on the channel", {"catalog": "''"}, "trace 가 없습니다"),
         ("error at open -> VnaError", {"reject": ("SYST:DISP:UPD OFF",)}, "Undefined header"),
         ("non-R&S IDN rejected", {"idn": "Keysight Technologies,N5227B,MY1234,A.10"}, "not supported"),
         ("resource not found", {"not_found": True}, "연결"),
@@ -317,6 +333,9 @@ check("PNF code uses only the PNF motion module, kept once in 00_Common",
       os.path.normcase(os.path.dirname(os.path.abspath(scan.mc.__file__))) == os.path.normcase(COMMON)
       and len(srcs) >= 4 and not any(n.startswith(("00_motion_common", "00_zna_common")) for n in srcs)
       and not any("00_motion_common_fsm" in open(os.path.join(MOD, n), encoding="utf-8").read() for n in srcs))
+codes = [os.path.join(d, n) for d in (MOD, COMMON) for n in os.listdir(d) if n.endswith(".py")]
+check("control code never uses the test-only fake_fastech",
+      len(codes) >= 7 and not any("fake_fastech" in open(p, encoding="utf-8").read() for p in codes))
 tr = importlib.import_module("01_travel_range_test")
 check("01 binds 00_motion_common_pnf names",
       tr.mc is scan.mc and tr.CW == 1 and tr.CCW == 0 and tr.S is tr.mc.S and tr.LIMIT_MASK == tr.mc.LIMIT_MASK
@@ -330,7 +349,7 @@ plan, errs = scan.build_plan(frames)
 check("build_plan 125x125", not errs and plan["n"] == 125)
 
 use_fake()
-ctx = {"frames": frames, "plan": plan, "done_k": None, "log": None, "vna": None, "vinfo": None}
+ctx = {"frames": frames, "plan": plan, "done_k": None, "log": None, "vna": None, "vinfo": None, "resume": None}
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     ok = scan.open_vna(ctx)
@@ -347,11 +366,11 @@ log.close("done", "test")
 base = log.json_path[:-5]
 meta = json.load(open(log.json_path, encoding="utf-8"))
 sd = np.load(base + "_sdata.npy", mmap_mode="r")
-check("sdata shape", sd.shape == (len(plan["path"]), 2, N_F))
-check("sdata rows written", np.array_equal(sd[0, 0], TRUTH["TRC1"]) and np.array_equal(sd[2, 1], TRUTH["TRC2"]))
+check("sdata shape", sd.shape == (len(plan["path"]), 4, N_F))
+check("sdata rows written", np.array_equal(sd[0, 0], TRUTH["S11"]) and np.array_equal(sd[2, 2], TRUTH["S21"]))
 check("sdata unmeasured NaN", np.isnan(sd[3]).all())
 check("freq file", np.array_equal(np.load(base + "_freq_hz.npy"), FREQS))
-check("json vna meta", meta["vna"]["data_shape"] == [len(plan["path"]), 2, N_F] and "freq_hz" not in meta["vna"]
+check("json vna meta", meta["vna"]["data_shape"] == [len(plan["path"]), 4, N_F] and meta["vna"]["params"] == FOUR and "freq_hz" not in meta["vna"]
       and meta["vna"]["model"] == "R&S ZNA" and meta["vna"]["module"] == "00_zna_common"
       and meta["settings"]["USE_VNA"] is True and meta["status"] == "done")
 csv_lines = open(base + ".csv", encoding="utf-8-sig").read().splitlines()

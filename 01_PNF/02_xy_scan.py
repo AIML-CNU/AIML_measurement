@@ -40,9 +40,12 @@
 # 정지: Ctrl+C·리미트·알람·위치 오차·통신 실패·VNA 오류 -> 세 축 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
 #       리미트에서는 드라이브 #12 대로 E-Stop 으로 멈춘다 (그래서 리미트에 닿을 수 있는 이동은 3 mm/s 이하).
 #       스윕 중에는 모터가 멈춰 있다. 그때의 Ctrl+C 가 언제 먹는지는 VNA 모듈 맨 위에 적혀 있다.
-#       이어 하려면 출력된 번호를 START_INDEX 에 넣고 다시 실행한다. VS Code 정지 버튼 대신 Ctrl+C 를 쓴다.
-# 기록: scan_logs\scan_날짜_시각.csv (점마다 한 줄) + 같은 이름 .json (설정·격자·범위·VNA 설정·결과)
-#       + USE_VNA 이면 _sdata.npy (복소 S, [점 번호 k, trace, 주파수]) 와 _freq_hz.npy (주파수)
+#       VS Code 정지 버튼 대신 Ctrl+C 를 쓴다. 상태 읽기가 잠깐(COMM_RETRY_S) 실패한 것은 다시 읽고 계속한다.
+# 이어 하기: 중단될 때 출력된 기록 이름을 RESUME_FILE 에 넣고 다시 실행하면, 끝낸 점 다음부터 같은 파일에 이어 저장한다.
+#       끝낸 점은 기록 파일에서 찾는다 (csv 에 있고 측정 데이터가 비어 있지 않은 점). 격자·z·VNA 측정 설정이
+#       앞 기록과 다르거나 이미 끝난 스캔이면 움직이기 전에 거부한다. 격자 중심이 POS_TOL_MM 넘게 달라졌으면 첫 점으로 가기 전에 중단한다.
+# 기록: scan_logs\scan_날짜_시각.csv (점마다 한 줄) + 같은 이름 .json (설정·격자·범위·VNA 설정·결과, 실행마다의 내용은 runs)
+#       + USE_VNA 이면 _sdata.npy (복소 S, [점 번호 k, S-파라미터, 주파수]) 와 _freq_hz.npy (주파수)
 #####################################################################
 
 import sys
@@ -80,9 +83,9 @@ SETTLE_S = 0.5              # 점에 멈춘 뒤 측정까지 기다리는 시간
 POS_TOL_MM = 0.05           # 측정 직전 위치 오차 허용값. 넘으면 중단
 
 FORCE_RANGE = False         # True = 범위 기록이 맞아도 범위 탐색을 다시 함 (GUI 로 원점 검색을 했을 때 등)
-USE_VNA = True              # True = 점마다 VNA 측정 (주소·채널·trace 는 VNA 모듈 맨 위). False = 이동만
+USE_VNA = True              # True = 점마다 VNA 측정 (주소·채널은 VNA 모듈 맨 위). 모든 S-파라미터를 저장. False = 이동만
 DRY_RUN = False             # True = 연결·이동 없이 격자와 예상 시간만 출력
-START_INDEX = 0             # 이 번호의 점부터 시작 (중단 뒤 이어 하기)
+RESUME_FILE = ""            # "" = 새 스캔. 중단된 스캔을 이어 하려면 그 기록 이름 (예: "scan_20270105_093000")
 # ============================================================
 
 # 속도 mm/s, 가감속 ms, 거리 mm. 리미트에 닿을 수 있는 이동(원점 검색·리미트 탐색)은 3 mm/s 이하 (CLAUDE.md)
@@ -105,6 +108,8 @@ AXES = ("x", "y", "z")
 RANGE_FILE = os.path.join(HERE, "scan_range.json")
 LOG_DIR = os.path.join(HERE, "scan_logs")
 DISK_RESERVE_BYTES = 1_000_000_000   # 측정 데이터 파일 말고도 남겨 둘 디스크 공간 (1 GB)
+RESUME_KEYS = ("STEP_MM", "MARGIN_MM", "Z_POS_MM", "USE_VNA")      # 이어 할 때 앞 기록과 같아야 하는 설정
+VNA_SAME_KEYS = ("channel", "params", "n_freq", "if_bw_hz", "power_dbm", "sweep_count")    # 이어 할 때 같아야 하는 VNA 설정
 LOG_HEADER = ["k", "ix", "iy", "x_mm", "y_mm", "x_err_um", "y_err_um", "z_err_um", "meas_s", "t_s"]
 
 
@@ -138,8 +143,8 @@ def check_settings() -> list:
                             *((f"PARK_MM['{a}']", PARK_MM[a], MARGIN_MM, 50) for a in ("x", "y"))):
         if not lo <= v <= hi:
             e.append(f"{name} 는 {lo:g} ~ {hi:g}")
-    if not (isinstance(START_INDEX, int) and START_INDEX >= 0):
-        e.append("START_INDEX 는 0 이상 정수")
+    if not isinstance(RESUME_FILE, str):
+        e.append('RESUME_FILE 은 "" 또는 기록 이름 문자열')
     return e
 
 
@@ -172,8 +177,6 @@ def build_plan(frames: dict):
         cols = range(n_int + 1) if iy % 2 == 0 else range(n_int, -1, -1)
         for ix in cols:
             path.append({"k": len(path), "ix": ix, "iy": iy, "u": {"x": pts["x"][ix], "y": y}})
-    if START_INDEX >= len(path):
-        errors.append(f"START_INDEX({START_INDEX})가 마지막 점 번호({len(path) - 1})보다 큽니다")
     plan = {"center": center, "side": side, "n": n_int + 1, "pts": pts, "path": path, "z_u": mm2p(Z_POS_MM)}
     return (None if errors else plan), errors
 
@@ -183,7 +186,7 @@ def move_time_per_point() -> float:
     return STEP_MM / STEP_SPEED_MM_S + ACCDEC_MS / 1000 + SETTLE_S + 0.05
 
 
-def print_summary(plan: dict):
+def print_summary(plan: dict, start_k: int):
     c, n = plan["center"], plan["n"]
     print("=== xy 정사각형 격자 스캔 (z 고정) ===")
     print(f"격자: {n} x {n} = {n * n} 점, 간격 {mm(mm2p(STEP_MM))} mm, 한 변 {mm(plan['side'])} mm, "
@@ -192,8 +195,8 @@ def print_summary(plan: dict):
           f"끝나면 z {Z_SAFE_MM:g}, x {PARK_MM['x']:g}, y {PARK_MM['y']:g} mm 에 대기 (CCW 끝에서)")
     meas = f"{vna.NAME} 스윕" if USE_VNA else "측정 없음 (USE_VNA = False)"
     print(f"점마다: 이동 {STEP_SPEED_MM_S:g} mm/s -> {SETTLE_S:g} 초 대기 -> 위치 확인(±{POS_TOL_MM:g} mm) -> {meas}")
-    left = len(plan["path"]) - START_INDEX
-    print(f"예상 시간: 약 {fmt_dur(left * move_time_per_point())} ({START_INDEX} 번 점부터 {left} 점, "
+    left = len(plan["path"]) - start_k
+    print(f"예상 시간: 약 {fmt_dur(left * move_time_per_point())} ({start_k} 번 점부터 {left} 점, "
           f"측정·범위 탐색 시간 제외)")
     if STEP_MM > LAMBDA_HALF_MM:
         print(f"[경고] 간격 {STEP_MM:g} mm 가 40 GHz λ/2({LAMBDA_HALF_MM} mm)보다 큽니다.")
@@ -242,7 +245,7 @@ def load_range():
         return None, f"범위 기록을 읽지 못함 ({ex!r})"
     tol = mm2p(RANGE_TOL_MM)
     for a in AXES:
-        s = mc.read_all(BOARD_ID[a])
+        s = mc.read_all_retry(BOARD_ID[a])
         if s is None:
             return None, f"{a} 상태 읽기 실패"
         if not s["st"] & S.FFLAG_ORIGINRETOK:
@@ -273,7 +276,7 @@ def move(ctx: dict, u: dict, speed: float, accdec_ms: int, label: str, quiet: bo
         f = ctx["frames"][a]
         if not margin <= v <= f["stroke"] - margin:
             raise ScanAbort(f"{label}: {a} 목표 {mm(v)} mm 가 허용 범위 밖")
-        s = mc.read_all(BOARD_ID[a])
+        s = mc.read_all_retry(BOARD_ID[a])
         if s is None:
             raise ScanAbort(f"{label}: {a} 상태 읽기 실패")
         specs[a] = mc.abs_spec(s["act"], f["ccw"] + v, speed, accdec_ms, accdec_ms)
@@ -386,7 +389,7 @@ def check_point(ctx: dict, targets: dict) -> dict:
     """세 축 상태와 위치 오차를 확인한다. targets = {축: CCW 끝에서 pulse}. {축: 오차 pulse}"""
     tol, err = mm2p(POS_TOL_MM), {}
     for a in AXES:
-        s = mc.read_all(BOARD_ID[a])
+        s = mc.read_all_retry(BOARD_ID[a])
         if s is None:
             raise ScanAbort(f"{a} 상태 읽기 실패")
         st = s["st"]
@@ -399,7 +402,7 @@ def check_point(ctx: dict, targets: dict) -> dict:
 
 
 def measure_at_point(ctx: dict, p: dict):
-    """VNA 스윕 1 회 -> 복소 배열 [trace, 주파수]. VNA 를 쓰지 않으면 None.
+    """VNA 스윕 1 회 -> 복소 배열 [S-파라미터, 주파수]. VNA 를 쓰지 않으면 None.
     모터가 멈추고 위치 확인이 끝난 뒤 불린다. 스윕이 끝날 때까지 돌아오지 않으므로
     다음 이동은 스윕이 끝난 뒤에 시작된다."""
     v = ctx.get("vna")
@@ -414,36 +417,119 @@ def measure_at_point(ctx: dict, p: dict):
 # ------------------------- 기록 -------------------------
 def sdata_bytes(plan: dict, vinfo: dict) -> int:
     """_sdata.npy 크기 (complex128 = 16 byte)."""
-    return len(plan["path"]) * len(vinfo["traces"]) * vinfo["n_freq"] * 16
+    return len(plan["path"]) * len(vinfo["params"]) * vinfo["n_freq"] * 16
+
+
+def csv_ends(csv_path: str) -> list:
+    """csv 에 0 번 점부터 빠짐없이 적힌 데까지. ends[n] = 점 n 개까지의 파일 크기 (byte). 덜 적힌 줄부터는 세지 않는다."""
+    with open(csv_path, "rb") as f:
+        lines = f.read().splitlines(keepends=True)
+    ends = [len(lines[0])]
+    for k, line in enumerate(lines[1:]):
+        cells = line.decode("ascii", "replace").split(",")
+        if not line.endswith(b"\n") or len(cells) != len(LOG_HEADER) or cells[0] != str(k):
+            break
+        ends.append(ends[-1] + len(line))
+    return ends
+
+
+def load_resume(plan: dict) -> dict:
+    """RESUME_FILE 기록을 읽어 이어 할 점을 찾는다 (파일은 바꾸지 않음). 이어 할 수 없으면 ScanAbort.
+    {base: 확장자 없는 경로, meta: json 내용, start_k: 이어 할 점, csv_size: 끝낸 점까지의 csv 크기}"""
+    name = os.path.splitext(os.path.basename(RESUME_FILE))[0]
+    base = os.path.join(LOG_DIR, name)
+    try:
+        with open(base + ".json", encoding="utf-8") as f:
+            meta = json.load(f)
+        if meta["status"] == "done":
+            raise ScanAbort(f"{name} 은 이미 끝난 스캔입니다. 새로 스캔하려면 RESUME_FILE = \"\" 로 두세요")
+        diff = [f"{k} {meta['settings'][k]!r} -> {globals()[k]!r}" for k in RESUME_KEYS if meta["settings"][k] != globals()[k]]
+        if diff or meta["grid_n"] != plan["n"]:
+            raise ScanAbort(f"{name} 과 설정이 다릅니다 ({', '.join(diff) or '격자 점 수'}). 앞 기록과 같게 맞추세요")
+        ends = csv_ends(base + ".csv")
+        n = len(ends) - 1
+        if USE_VNA:
+            import numpy as np
+            v = meta["vna"]
+            data = np.load(os.path.join(LOG_DIR, v["data_file"]), mmap_mode="r")
+            if list(data.shape) != v["data_shape"]:
+                raise ValueError(f"측정 데이터 모양 {data.shape}")
+            # 측정 데이터는 줄 끝마다 디스크에 쓰므로, 전원이 나갔을 때 비어 있을 수 있는 것은 마지막 한 줄이다
+            n = next((k for k in range(max(0, n - plan["n"]), n) if np.isnan(data[k]).any()), n)
+            del data
+    except (OSError, ValueError, LookupError, TypeError) as ex:
+        raise ScanAbort(f"RESUME_FILE 의 기록을 읽지 못했습니다: {base} ({ex!r})")
+    if not 0 < n < len(plan["path"]):
+        raise ScanAbort(f"{name} 에 " + ("끝낸 점이 없습니다. RESUME_FILE = \"\" 로 두고 새로 스캔하세요" if n == 0 else
+                                       "모든 점이 이미 있습니다"))
+    return {"base": base, "meta": meta, "start_k": n, "csv_size": ends[n]}
+
+
+def vna_changes(old: dict, info: dict) -> list:
+    """앞 기록(json 의 vna)과 지금 VNA 측정 설정이 다른 항목."""
+    import numpy as np
+    changed = [k for k in VNA_SAME_KEYS if old.get(k) != info.get(k)]
+    if not np.array_equal(np.load(os.path.join(LOG_DIR, old["freq_file"])), info["freq_hz"]):
+        changed.append("freq_hz")
+    return changed
 
 
 class ScanLog:
-    """csv (점마다 한 줄) + json (설정·결과) + VNA 를 쓰면 _sdata.npy·_freq_hz.npy."""
+    """csv (점마다 한 줄) + json (설정·결과) + VNA 를 쓰면 _sdata.npy·_freq_hz.npy.
+    resume(load_resume 의 결과)을 주면 새로 만들지 않고 그 파일들에 이어 쓴다."""
 
-    def __init__(self, plan: dict, vinfo=None, frames=None):
+    def __init__(self, plan: dict, vinfo=None, frames=None, resume=None):
+        self.sdata = None
+        run = {"start_k": resume["start_k"] if resume else 0,
+               "started_at": datetime.datetime.now().isoformat(timespec="seconds"), "status": "running",
+               "settings": {k: globals()[k] for k in ("STEP_MM", "MARGIN_MM", "Z_POS_MM", "Z_SAFE_MM", "STEP_SPEED_MM_S",
+                                                        "SETTLE_S", "POS_TOL_MM", "USE_VNA")}}
+        if frames is not None:
+            run["reference"] = {
+                "ccw_end_pulse": {a: frames[a]["ccw"] for a in AXES},
+                "stroke_pulse": {a: frames[a]["stroke"] for a in AXES},
+                "note": "ccw_end_pulse = -LIMIT 정지 위치 (좌표 0, 드라이브 원점 검색 좌표의 pulse). "
+                        "x·y 행정 = 범위 탐색으로 잰 값, z 행정 = 00_motion_common_pnf.STROKE_PULSE_REF"}
+        if resume:
+            self._reopen(resume, vinfo)
+        else:
+            self._create(plan, vinfo, run)
+        self.meta["runs"].append(run)
+        self.meta["status"] = "running"
+        self.save_meta()
+        self.w = csv.writer(self.f)
+        if not resume:
+            self.w.writerow(LOG_HEADER)
+
+    def _reopen(self, resume: dict, vinfo):
+        base, self.meta = resume["base"], resume["meta"]
+        self.json_path = base + ".json"
+        last = self.meta["runs"][-1]
+        if last["status"] == "running":         # 파이썬이 강제로 끝나 기록을 닫지 못함
+            last.update(status="aborted", message="기록을 닫지 못하고 끝남", last_done_k=resume["start_k"] - 1)
+        self.meta["last_done_k"] = resume["start_k"] - 1
+        if vinfo is not None:
+            import numpy as np
+            self.sdata = np.load(os.path.join(LOG_DIR, self.meta["vna"]["data_file"]), mmap_mode="r+")
+        os.truncate(base + ".csv", resume["csv_size"])      # 덜 적힌 마지막 줄이 있으면 잘라 낸다
+        self.f = open(base + ".csv", "a", newline="", encoding="utf-8")
+        print(f"이어 쓰는 기록 파일: {base}.csv ({resume['start_k']} 번 점부터)")
+
+    def _create(self, plan: dict, vinfo, run: dict):
         os.makedirs(LOG_DIR, exist_ok=True)
         base = os.path.join(LOG_DIR, "scan_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
         while os.path.exists(base + ".csv"):
             base += "_"
         self.json_path = base + ".json"
         self.meta = {
-            "started_at": datetime.datetime.now().isoformat(timespec="seconds"), "status": "running",
-            "settings": {k: globals()[k] for k in ("STEP_MM", "MARGIN_MM", "Z_POS_MM", "Z_SAFE_MM", "STEP_SPEED_MM_S",
-                                                     "SETTLE_S", "POS_TOL_MM", "START_INDEX", "USE_VNA")},
+            "started_at": run["started_at"], "status": "running", "settings": run["settings"],
             "center_mm_from_ccw_end": {a: plan["center"][a] / PULSE_PER_MM for a in ("x", "y")},
             "grid_n": plan["n"], "side_mm": plan["side"] / PULSE_PER_MM, "n_points": len(plan["path"]),
-            "last_done_k": None,
+            "last_done_k": None, "runs": [],
         }
-        if frames is not None:
-            self.meta["reference"] = {
-                "ccw_end_pulse": {a: frames[a]["ccw"] for a in AXES},
-                "stroke_pulse": {a: frames[a]["stroke"] for a in AXES},
-                "note": "ccw_end_pulse = -LIMIT 정지 위치 (좌표 0, 드라이브 원점 검색 좌표의 pulse). "
-                        "x·y 행정 = 범위 탐색으로 잰 값, z 행정 = 00_motion_common_pnf.STROKE_PULSE_REF"}
-        self.sdata = None
         if vinfo is not None:
             import numpy as np
-            shape = (len(plan["path"]), len(vinfo["traces"]), vinfo["n_freq"])
+            shape = (len(plan["path"]), len(vinfo["params"]), vinfo["n_freq"])
             data_path, freq_path = base + "_sdata.npy", base + "_freq_hz.npy"
             np.save(freq_path, vinfo["freq_hz"])
             self.sdata = np.lib.format.open_memmap(data_path, mode="w+", dtype=np.complex128, shape=shape)
@@ -453,13 +539,10 @@ class ScanLog:
                 {k: v for k, v in vinfo.items() if k != "freq_hz"},
                 model=vna.NAME, module=vna.__name__,
                 data_file=os.path.basename(data_path), freq_file=os.path.basename(freq_path), data_shape=list(shape),
-                data_layout="sdata[k, trace, freq] = 복소 S (실수 + 허수j). k = csv 의 점 번호, "
-                            "trace 순서 = traces, freq = freq_file. 측정하지 않은 점은 NaN")
+                data_layout="sdata[k, i, freq] = 복소 S (실수 + 허수j). k = csv 의 점 번호, "
+                            "i = params 의 순서 (S-파라미터), freq = freq_file. 측정하지 않은 점은 NaN")
             print(f"측정 데이터: {data_path} ({sdata_bytes(plan, vinfo) / 1e6:.0f} MB)")
-        self.save_meta()
         self.f = open(base + ".csv", "w", newline="", encoding="utf-8-sig")
-        self.w = csv.writer(self.f)
-        self.w.writerow(LOG_HEADER)
         print(f"기록 파일: {base}.csv")
 
     def save_meta(self):
@@ -484,7 +567,9 @@ class ScanLog:
         if self.sdata is not None:
             self.sdata.flush()
             self.sdata = None
-        self.meta.update(status=status, message=message, ended_at=datetime.datetime.now().isoformat(timespec="seconds"))
+        end = {"status": status, "message": message, "ended_at": datetime.datetime.now().isoformat(timespec="seconds")}
+        self.meta.update(end)
+        self.meta["runs"][-1].update(end, last_done_k=self.meta["last_done_k"])
         self.save_meta()
 
 
@@ -510,17 +595,30 @@ def visit_points(ctx: dict, path: list):
 
 
 # ------------------------- 실행 -------------------------
+def check_resume_center(plan: dict, old_mm: dict):
+    """이어 할 때 격자 중심이 앞 기록과 POS_TOL_MM 안에서 같은지 본다 (범위 탐색을 다시 했으면 조금 달라질 수 있음)."""
+    diff = {a: plan["center"][a] / PULSE_PER_MM - old_mm[a] for a in ("x", "y")}
+    text = ", ".join(f"{a} {d * 1000:+.1f}" for a, d in diff.items())
+    if any(abs(d) > POS_TOL_MM for d in diff.values()):
+        raise ScanAbort(f"격자 중심이 앞 기록과 {text} µm 다릅니다 (허용 ±{POS_TOL_MM * 1000:g}). 이어 할 수 없습니다")
+    print(f"격자 중심이 앞 기록과 같은지 확인: 차이 {text} µm")
+
+
 def run(ctx: dict):
     prepare(ctx)
-    plan = ctx["plan"]
+    plan, resume = ctx["plan"], ctx["resume"]
     path = plan["path"]
-    go_to_first(ctx, path[START_INDEX])
+    start_k = resume["start_k"] if resume else 0
+    if resume:
+        check_resume_center(plan, resume["meta"]["center_mm_from_ccw_end"])
+    go_to_first(ctx, path[start_k])
 
-    log = ctx["log"] = ScanLog(plan, ctx.get("vinfo"), ctx["frames"])
+    log = ctx["log"] = ScanLog(plan, ctx.get("vinfo"), ctx["frames"], resume)
+    ctx["record"] = os.path.splitext(os.path.basename(log.json_path))[0]
     n = len(path)
-    print(f"\n=== 스캔 시작: 점 {START_INDEX} ~ {n - 1} (멈추려면 Ctrl+C) ===")
+    print(f"\n=== 스캔 시작: 점 {start_k} ~ {n - 1} (멈추려면 Ctrl+C) ===")
     t0 = time.monotonic()
-    for p, err in visit_points(ctx, path[START_INDEX:]):
+    for p, err in visit_points(ctx, path[start_k:]):
         t_m = time.monotonic()
         data = measure_at_point(ctx, p)
         meas_s = time.monotonic() - t_m
@@ -528,15 +626,15 @@ def run(ctx: dict):
         ctx["done_k"] = p["k"]
         if p["ix"] == (plan["n"] - 1 if p["iy"] % 2 == 0 else 0):      # 줄 끝
             log.flush()
-            done = p["k"] - START_INDEX + 1
+            done = p["k"] - start_k + 1
             el = time.monotonic() - t0
             print(f"  줄 {p['iy'] + 1}/{plan['n']} 끝 (점 {p['k']}). 경과 {fmt_dur(el)}, "
                   f"남은 시간 약 {fmt_dur(el / done * (n - 1 - p['k']))}, "
                   f"오차 x {um(err['x']):+.1f} y {um(err['y']):+.1f} z {um(err['z']):+.1f} µm"
                   + (f", 측정 {meas_s:.2f} s" if data is not None else ""))
-    log.close("done", f"{n - START_INDEX} 점, {fmt_dur(time.monotonic() - t0)}")
+    log.close("done", f"{n - start_k} 점, {fmt_dur(time.monotonic() - t0)}")
     ctx["log"] = None
-    print(f"\n=== 스캔 완료: {n - START_INDEX} 점, {fmt_dur(time.monotonic() - t0)} ===")
+    print(f"\n=== 스캔 완료: {n - start_k} 점, {fmt_dur(time.monotonic() - t0)} ===")
     park(ctx)
 
 
@@ -548,9 +646,10 @@ def abort(ctx: dict, connected: list, message: str):
             ctx["log"].close("aborted", message)
         done, last = ctx["done_k"], len(ctx["plan"]["path"]) - 1
         if done is None:
-            print("이번 실행에서 끝낸 점은 없습니다.")
+            print("끝낸 점은 없습니다.")
         elif done < last:
-            print(f"마지막으로 끝낸 점: {done} 번. 이어 하려면 START_INDEX = {done + 1} 로 실행하세요.")
+            print(f"마지막으로 끝낸 점: {done} 번. 이어 하려면 RESUME_FILE = \"{ctx['record']}\" 로 실행하세요 "
+                  "(같은 파일에 이어 저장합니다).")
         print("축은 지금 위치에 둡니다. z 가 AUT 쪽에 있을 수 있습니다 "
               f"(다시 실행하면 z 부터 {Z_SAFE_MM:g} mm 로 물립니다. 전원을 껐다 켰으면 범위 탐색부터 합니다).")
 
@@ -565,15 +664,20 @@ def open_vna(ctx: dict) -> bool:
         print(f"[중단] {vna.NAME}: {ex}")
         return False
     vna.print_info(info)
-    plan = ctx["plan"]
-    need = sdata_bytes(plan, info)
+    plan, resume = ctx["plan"], ctx["resume"]
+    if resume:
+        changed = vna_changes(resume["meta"]["vna"], info)
+        if changed:
+            print(f"[중단] {vna.NAME} 측정 설정이 앞 기록과 다릅니다 ({', '.join(changed)}). 앞 기록과 같게 맞추세요")
+            return False
+    need = 0 if resume else sdata_bytes(plan, info)          # 이어 할 때는 파일이 이미 있다
     free = shutil.disk_usage(HERE).free
     if need + DISK_RESERVE_BYTES > free:
         print(f"[중단] 측정 데이터 파일 {need / 1e6:.0f} MB 를 쓸 디스크 공간이 모자랍니다 (남은 공간 {free / 1e6:.0f} MB)")
         return False
-    left = len(plan["path"]) - START_INDEX
+    left = len(plan["path"]) - (resume["start_k"] if resume else 0)
     per = move_time_per_point() + info["sweep_time_s"] * info["sweep_count"]
-    print(f"  측정 데이터 파일: {need / 1e6:.0f} MB")
+    print(f"  측정 데이터 파일: {sdata_bytes(plan, info) / 1e6:.0f} MB")
     print(f"  측정 포함 예상 시간: 약 {fmt_dur(left * per)} (스윕 시간 포함, 데이터 전송 시간 제외)")
     return True
 
@@ -597,7 +701,15 @@ def session():
         for e in errors + e2:
             print("  - " + e)
         return
-    print_summary(plan)
+    resume = None
+    if RESUME_FILE:
+        try:
+            resume = load_resume(plan)
+        except ScanAbort as ex:
+            print(f"[중단] {ex}")
+            return
+        print(f"이어 하기: {os.path.basename(resume['base'])} 의 {resume['start_k']} 번 점부터 같은 파일에 저장")
+    print_summary(plan, resume["start_k"] if resume else 0)
     v_problems = vna.check_settings() if USE_VNA else []
     if DRY_RUN:
         for e in v_problems:
@@ -610,7 +722,9 @@ def session():
             print("  - " + e)
         return
 
-    ctx = {"frames": None, "plan": plan, "done_k": None, "log": None, "vna": None, "vinfo": None}
+    ctx = {"frames": None, "plan": plan, "log": None, "vna": None, "vinfo": None, "resume": resume,
+           "done_k": resume["start_k"] - 1 if resume else None,                     # 마지막으로 끝낸 점
+           "record": os.path.basename(resume["base"]) if resume else None}          # 기록 이름 (이어 할 때 넣는 값)
     connected = []
     try:
         for a in AXES:

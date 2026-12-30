@@ -8,7 +8,8 @@
 #   1. 입력: 안테나(00_antenna_db.py), 저장 위치, 시편 이름, 측정 대상(Air/PEC/FSS), 요청 각도·간격. Enter 는 아래 설정값.
 #   2. 확인 (이동 없음): 빈 값, 드라이브 연결·상태, 0도 기준, VNA, 이미 있는 데이터 (필요한 것만 물음). 마지막에 진행 y 를 받음.
 #   3. 안테나 초점 설정 (M1·M2): 같은 안테나로 이미 맞춰 두었으면 건너뜀.
-#        시편에서 먼 쪽 리미트까지 후퇴 (OUTER_MM_S) -> M5 0도, M3·M4 0도 -> 안테나 장착 확인 -> 초점 위치로 접근 (FOCUS_MM_S)
+#        시편에서 먼 쪽 리미트까지 후퇴 (OUTER_MM_S) -> (M5 의 0도 기록을 못 쓰면: 한 바퀴 돌 자리 확인 y -> M5 원점 검색)
+#        -> M5 0도, M3·M4 0도 -> 안테나 장착 확인 -> 초점 위치로 접근 (FOCUS_MM_S)
 #   4. 대상마다 (M5 를 0도로 두고, 대상을 준비했는지 y 를 받음):
 #        TE: M5 0도 -> M3·M4 0도  -> M5 를 0도부터 요청 각도까지 간격마다 [이동 -> 대기 -> 위치 확인 -> 측정 -> 저장]
 #        TM: M5 0도 -> M3·M4 90도 -> 같은 각도를 반복
@@ -23,12 +24,19 @@
 #
 # [M1·M2 초점 위치]  혼 장착면 ~ 시편 중심 거리 = length_mm + focal_mm (00_antenna_db) 이 되는 위치입니다.
 #   먼 쪽 리미트에서 멈췄을 때의 거리(OUTER_DIST_MM)에서 그만큼 뺀 거리를 시편 쪽으로 갑니다.
-# [0도 기준]  M3~M5 의 0도는 사람이 맞춰 놓은 자세를 y 로 확인받아 그때의 위치 카운터로 정합니다.
+# [0도 기준]  M3·M4 의 0도는 사람이 맞춰 놓은 자세를 y 로 확인받아 그때의 위치 카운터로 정합니다.
+#   M5 의 0도는 드라이브 원점 검색으로 정합니다: 원점에서 00_motion_common_fsm.ZERO_FROM_ORIGIN_PULSE 떨어진 자리.
+#   원점 검색은 M5 의 0도 기록을 쓸 수 없을 때만 합니다: 처음, 드라이브 전원이나 서보가 꺼졌음, 원점 완료 신호가 꺼짐,
+#   다른 프로그램이 M5 를 움직임, 장착 확인에서 M5 가 0도라고 확인받지 못함, ZERO_FROM_ORIGIN_PULSE 를 고침, z 를 고름.
+#   M5 가 + 방향으로 최대 한 바퀴 (센서 이상이면 두 바퀴 남짓에서 멈춤) 돌므로, 초점이 맞춰져 있어도 두 혼을 먼 쪽 리미트까지
+#   물리고 사람이 거리를 확인한 뒤에 하고, 초점을 다시 맞춥니다.
+#   되감지 않으므로 M5 에 감길 케이블이 없어야 합니다. 드라이브 파라미터는 읽어서 확인만 합니다.
 # [위치 기록]  fsm_state.json 에 장착한 안테나, 0도 위치, 축마다 있어야 할 위치(카운터)를 남깁니다. 다음 실행에서 서보가
 #   켜져 있고 위치가 기록과 맞으면 그 기록을 씁니다. M3~M5 는 기록으로 계산한 각도를 보여 주고 실제 자세와 같은지 묻습니다
-#   (z 를 고르면 0도를 다시 정함). 드라이브 전원을 껐다 켜면 서보가 꺼지고 카운터가 0 이 되므로 다시 확인합니다.
+#   (z 를 고르면 0도를 다시 정함). 드라이브 전원을 껐다 켜면 서보가 꺼지고 카운터가 0 이 되므로 0도를 다시 정합니다.
 #   다른 프로그램이 서보를 켜면 이것을 알아볼 수 없어서, M1·M2 카운터가 0 근처이면 혼이 그대로인지 묻습니다.
-#   M1·M2 는 전원을 껐다 켰어도 혼이 움직이지 않았다고 사용자가 확인하면 그 자리를 그대로 씁니다.
+#   M1·M2 는 전원을 껐다 켰어도 혼이 움직이지 않았다고 사용자가 확인하면 그 자리를 그대로 씁니다. 단 M5 의 0도 기록도
+#   함께 없어졌으면 (다섯 축의 전원을 모두 껐다 켬) 원점 검색을 해야 하므로 묻지 않고 초점을 다시 맞춥니다.
 #   카운터가 기록한 자리도 0 근처도 아니면 혼이 움직인 것이므로 묻지 않고 다시 맞춥니다.
 #   먼 쪽 리미트 위치도 남겨서 다음 초점 설정 때 같은 자리에서 켜졌는지 대조합니다. 전원을 껐다 켰거나 M1·M2 가
 #   기록한 자리에서 벗어나 있으면 카운터가 이어지는지 알 수 없으므로, 대조하지 못했다고 알리고 새로 기록합니다.
@@ -40,7 +48,7 @@
 #   남겨 두는 점(같은 시편·편파·대역·각도의 다른 대상 포함)과 VNA 주파수가 다르면 시작하지 않습니다.
 # [VNA]  vna = import_module("00_zna_common") 의 NAME, VnaError, check_settings(), Vna().open()/sweep()/close(),
 #   print_info() 만 씁니다. 모터가 멈추고 위치 확인이 끝난 뒤에만 스윕하고, 스윕이 끝나야 다음 이동을 합니다.
-#   VNA 모듈의 TRACES 에 적은 trace 만 읽어 저장합니다. S21 은 꼭 있어야 합니다. USE_VNA = False 면 이동만 하고 파일을 만들지 않습니다.
+#   S11, S12, S21, S22 를 모두 저장합니다 (VNA 모듈의 REQUIRED_PARAMS. 하나라도 없으면 시작하지 않음). USE_VNA = False 면 이동만 하고 파일을 만들지 않습니다.
 #   대상을 바꿀 때마다 VNA 설정을 다시 읽어 시작할 때와 다르면 중단합니다.
 #
 # [정지]  Ctrl+C·리미트·알람·위치 오차·통신 실패·VNA 오류 -> 연결한 축 모두 감속 정지 후 그 자리에 둡니다.
@@ -87,13 +95,15 @@ SETTLE_S = 1.0                  # 멈춘 뒤 측정까지 기다리는 시간 (�
 
 # ========================= [조사한 뒤 채울 값] =========================
 # None = 아직 모름. 추측해서 채우지 않는다. M3~M5 의 pulse/deg 는 00_motion_common_fsm.PULSE_PER_UNIT 에 넣는다.
-OUTER_LIMIT = {"M1": None, "M2": None}      # 시편에서 먼 쪽 리미트: "+" (+LIMIT, CW 끝) 또는 "-" (-LIMIT, CCW 끝)
+OUTER_LIMIT = {"M1": "-", "M2": "-"}        # 시편에서 먼 쪽 리미트: "+" (+LIMIT, CW 끝) 또는 "-" (-LIMIT, CCW 끝).
+                                            #   +pulse 로 가면 두 혼 모두 시편에 가까워짐 (사용자 확인)
 OUTER_DIST_MM = {"M1": None, "M2": None}    # 그 리미트에서 멈췄을 때 혼 장착면 ~ 시편 중심(M5 회전축) 거리 (mm)
 HOLDER_HALF_WIDTH_MM = None                 # 시편·홀더의 회전축 ~ 옆 끝 거리 (mm). M5 회전 때 혼과 부딪히는지 계산
 HOLDER_HALF_DEPTH_MM = None                 # 시편·홀더의 회전축 ~ 앞(또는 뒤) 면 거리 (mm, 큰 쪽)
-ANGLE_SIGN = {"M3": None, "M4": None, "M5": None}   # + 각도(ANGLE_PLUS)로 돌 때 위치 카운터가 늘면 +1, 줄면 -1
-ROT_RANGE_DEG = {"M3": None, "M4": None, "M5": None}   # 0도에서 + 쪽으로 리미트·케이블·구조물에 걸리지 않고 돌 수 있음을 확인한 각도
-ROT_DEG_S = {"M3": None, "M4": None, "M5": None}    # 회전 속도 (deg/s)
+ANGLE_SIGN = {"M3": 1, "M4": -1, "M5": 1}   # + 각도(ANGLE_PLUS)로 돌 때 위치 카운터가 늘면 +1, 줄면 -1.
+                                            #   +pulse = M3·M4 반시계 (시편 쪽에서 혼을 볼 때), M5 시계 (위에서 볼 때). 사용자 확인
+ROT_RANGE_DEG = {"M3": 90.0, "M4": 90.0, "M5": None}   # 0도에서 + 쪽으로 리미트·케이블·구조물에 걸리지 않고 돌 수 있음을 확인한 각도
+ROT_DEG_S = {"M3": 10.0, "M4": 10.0, "M5": 10.0}    # 회전 속도 (deg/s). 사용자 지정, 스테이지 사양 최대 20
 # + 각도의 방향. M3·M4 는 두 혼이 같은 쪽으로 돌아야 TM 에서 좌우 편파가 나란하고 위상이 180도 어긋나지 않는다
 ANGLE_PLUS = "M3·M4 = 왼쪽 혼 뒤에서 오른쪽 혼을 볼 때 시계 방향 (두 혼 같은 쪽), M5 = 위에서 볼 때 시계 방향"
 # 01_range_test_m3m4 는 혼마다 시편 쪽에서 본 방향을 알려 주므로 M3 만 부호가 반대가 된다
@@ -110,6 +120,7 @@ LINEAR_ACCDEC_MS = 300          # M1·M2 가감속 시간
 ROT_ACCDEC_MS = 300             # M3~M5 가감속 시간
 ROT_MAX_DEG_S = 30.0            # ROT_DEG_S 상한 (잘못 적은 값 대비)
 SERVO_JUMP_PULSE = 200          # 서보를 켜거나 끌 때 위치가 튀는 것을 봐주는 한도 (PNF 의 같은 드라이브에서 71 pulse 까지 봄)
+ZERO_WARN_DEG = 1.0             # 0도를 새로 정할 때, 마지막 기록이 0도에서 이보다 벗어나 있었으면 알림
 LIMIT_REPEAT_MM = 1.0           # 먼 쪽 리미트가 지난번과 이보다 다른 자리에서 켜지면 중단
 POS_TOL_MM = 0.05               # 측정 직전 M1·M2 위치 오차 허용값. 넘으면 중단
 ANG_TOL_DEG = 0.1               # 측정 직전 M3~M5 각도 오차 허용값. 넘으면 중단
@@ -236,6 +247,22 @@ def holder_reach_mm(max_deg: float) -> float:
     return w * math.sin(worst) + d * math.cos(worst)
 
 
+def longest_mm() -> float:
+    """길이를 아는 안테나 가운데 가장 긴 것 (mm). 원점 검색 때 달려 있는 안테나를 코드가 모르므로 이것으로 간격을 본다."""
+    return max(spec["length_mm"] for name, spec in db.ANTENNAS.items() if not db.missing(name))
+
+
+def full_turn_problem():
+    """두 혼이 먼 쪽 리미트에 있을 때 M5 가 한 바퀴 돌면 시편·홀더가 렌즈에 가까워지는지. 문제 없으면 None."""
+    reach, longest = math.hypot(HOLDER_HALF_WIDTH_MM, HOLDER_HALF_DEPTH_MM), longest_mm()
+    for a in LINEAR:
+        gap = OUTER_DIST_MM[a] - longest
+        if reach + CLEARANCE_MM > gap:
+            return (f"M5 를 한 바퀴 돌리면 시편·홀더가 혼 쪽으로 {reach:.1f} mm 나와서, 먼 쪽 리미트에 있는 {a} 렌즈(가장 긴 안테나 "
+                    f"{longest:g} mm 기준 {gap:.1f} mm)와의 간격이 {CLEARANCE_MM:g} mm 보다 작습니다. 원점 검색처럼 한 바퀴 도는 이동을 할 수 없습니다")
+    return None
+
+
 def missing_rotary() -> list:
     """M3~M5 를 돌리는 데 필요한데 비어 있는 값 목록."""
     out = []
@@ -269,8 +296,8 @@ def missing_values(antenna: str, axes) -> list:
     return out + (missing_rotary() if SAMPLE_AXIS in axes else [])
 
 
-def check_settings(antenna: str, axes, max_deg: float) -> list:
-    """빈 값이 없을 때 부른다. 값의 범위와 초점 위치·간섭을 확인해 문제 목록을 돌려준다."""
+def check_motion(axes) -> list:
+    """안테나·치수와 관계없이 이동에 쓰는 값(방향, 속도)을 확인해 문제 목록을 돌려준다."""
     e = []
     for a in LINEAR:
         if OUTER_LIMIT[a] not in LIMIT_BIT:
@@ -281,13 +308,21 @@ def check_settings(antenna: str, axes, max_deg: float) -> list:
         if a in ROTARY:
             if ANGLE_SIGN[a] not in (1, -1):
                 e.append(f"ANGLE_SIGN['{a}'] 는 1 또는 -1")
-            if not 0 < ROT_DEG_S[a] <= ROT_MAX_DEG_S:
+            if not 0 < (ROT_DEG_S[a] or 0) <= ROT_MAX_DEG_S:
                 e.append(f"ROT_DEG_S['{a}'] 는 0 초과 {ROT_MAX_DEG_S:g} 이하")
+    if not 0 < FOCUS_MM_S <= 20:
+        e.append("FOCUS_MM_S 는 0 초과 20 이하")
+    return e
+
+
+def check_settings(antenna: str, axes, max_deg: float) -> list:
+    """빈 값이 없을 때 부른다. 값의 범위와 초점 위치·간섭을 확인해 문제 목록을 돌려준다."""
+    e = check_motion(axes)
+    for a in axes:
+        if a in ROTARY:
             need = max_deg if a == SAMPLE_AXIS else max(POL_DEG.values())
             if ROT_RANGE_DEG[a] < need:
                 e.append(f"{a} 는 {need:g} 도까지 돌아야 하는데 확인한 범위(ROT_RANGE_DEG)가 {ROT_RANGE_DEG[a]:g} 도입니다")
-    if not 0 < FOCUS_MM_S <= 20:
-        e.append("FOCUS_MM_S 는 0 초과 20 이하")
     if not (HOLDER_HALF_WIDTH_MM > 0 and HOLDER_HALF_DEPTH_MM >= 0):
         e.append("HOLDER_HALF_WIDTH_MM 는 0 초과, HOLDER_HALF_DEPTH_MM 는 0 이상")
     band = db.ANTENNAS[antenna]["freq_ghz"]
@@ -351,6 +386,10 @@ class State:
         r = self.axes.get(axis)
         if r is None or (axis in ROTARY and "zero" not in r):
             return False
+        # M5: 사용자가 0도를 확인했고(checked), 그 뒤 원점이 살아 있고, 0도까지의 거리를 고치지 않았을 때만 쓴다
+        if axis == SAMPLE_AXIS and not (r.get("checked") and s["st"] & S.FFLAG_ORIGINRETOK
+                                        and r["zero"] == mc.ZERO_FROM_ORIGIN_PULSE[axis]):
+            return False
         tol = mc.ARRIVE_TOL_PULSE
         return bool(s["st"] & S.FFLAG_SERVOON) and r["lo"] - tol <= s["act"] <= r["hi"] + tol
 
@@ -385,7 +424,7 @@ def precheck(axis: str) -> dict:
         raise Abort(f"{axis}: +LIMIT 과 -LIMIT 이 동시에 켜져 있습니다. 배선·센서를 확인하세요")
     if s["st"] & (mc.ALARM_MASK | S.FFLAG_ERRORALL):
         raise Abort(f"{axis}: 알람이 켜져 있습니다 ({mc.flag_text(s['st'])})")
-    if s["st"] & S.FFLAG_MOTIONING:
+    if s["st"] & mc.RUNNING:
         raise Abort(f"{axis}: 이미 움직이고 있습니다. 다른 프로그램(MainGUIPlusE 등)을 끄고 다시 실행하세요")
     print(f"  {axis} {mc.ROLE[axis]}: {mc.fmt_pos(axis, s['act'])}, 서보 {'ON' if s['st'] & S.FFLAG_SERVOON else 'OFF'}, "
           f"켜진 리미트 {mc.limit_text(s['st'])}")
@@ -444,6 +483,18 @@ def on_outer(axis: str, s: dict) -> bool:
     return bool(s["st"] & LIMIT_BIT[OUTER_LIMIT[axis]])
 
 
+def note_pressed(status: dict):
+    """이미 먼 쪽 리미트 위에 있는 축은 후퇴할 때 시편 쪽으로 먼저 나온다 (to_outer_limit). 움직이기 전에 알린다."""
+    pressed = [a for a in LINEAR if on_outer(a, status[a])]
+    if pressed:
+        print(f"  {'·'.join(pressed)} 는 이미 먼 쪽 리미트 위에 있어, 먼저 시편 쪽으로 {BACKOFF_MM:g} mm 나왔다가 다시 물러납니다")
+
+
+def unmatched_outer(state) -> list:
+    """먼 쪽 리미트에서 멈춘 자리를 지난번과 대조하지 못한 축 (이어지는 기록이 없음)."""
+    return [a for a in LINEAR if state.outer.get(a, (None,))[0] != OUTER_LIMIT[a]]
+
+
 def to_outer_limit(state) -> dict:
     """M1·M2 를 동시에 시편에서 먼 쪽 리미트까지 보내고 멈춘 위치 {축: pulse} 를 돌려준다."""
     start = {a: read(a) for a in LINEAR}
@@ -465,7 +516,7 @@ def to_outer_limit(state) -> dict:
                for a in LINEAR})
     for a in LINEAR:        # 이 위치를 기준으로 시편 쪽 거리를 정하므로 정말 리미트에 서 있는지 확인한다
         end, one_mm = r[a]["end"], mc.to_pulse(a, 1.0)
-        if not on_outer(a, end) or end["st"] & S.FFLAG_MOTIONING:
+        if not on_outer(a, end) or end["st"] & mc.RUNNING:
             raise Abort(f"{a}: 먼 쪽 리미트가 켜졌다가 꺼졌거나 멈추지 않았습니다. 센서·배선을 확인하세요")
         if (end["act"] - r[a]["s0"]["act"]) * inward(a) > one_mm:
             raise Abort(f"{a}: 시편에서 멀어지는 명령을 보냈는데 카운터가 반대로 변했습니다. #25 와 OUTER_LIMIT 을 확인하세요")
@@ -482,11 +533,63 @@ def to_outer_limit(state) -> dict:
     return ends
 
 
+def check_outer(ends: dict):
+    """M1·M2 가 먼 쪽 리미트에서 멈춘 자리(ends)에 그대로 서 있는지."""
+    for a in LINEAR:
+        s = read(a)
+        if (not (on_outer(a, s) and s["st"] & S.FFLAG_SERVOON) or s["st"] & mc.RUNNING
+                or abs(s["act"] - ends[a]) > mc.ARRIVE_TOL_PULSE):
+            raise Abort(f"{a}: 먼 쪽 리미트 위치에서 벗어났습니다 ({s['act'] - ends[a]:+d} pulse, {mc.flag_text(s['st'])})")
+
+
+def confirm_full_turn():
+    """M5 가 한 바퀴 돌 자리가 있는지 사람이 확인한다. 리미트가 엉뚱한 자리에서 켜졌거나 코드가 모르는 긴 안테나가 달려 있으면
+    코드로는 알 수 없다."""
+    a = SAMPLE_AXIS
+    blank = [name for name in db.ANTENNAS if db.missing(name)]
+    print("\n[확인] 다음은 M5 가 + 방향으로 최대 한 바퀴 돕니다 (센서 이상이면 두 바퀴 남짓에서 멈춤, "
+          f"{mc.to_unit(a, mc.ORG_PPS):g} 도/s, 되감지 않음).")
+    print("  - 두 혼이 시편에서 가장 먼 끝에 있고, 혼 장착면 ~ 시편 중심 거리가 "
+          + ", ".join(f"{x} {OUTER_DIST_MM[x]:g} mm" for x in LINEAR) + " 로 보여야 합니다 (OUTER_DIST_MM)")
+    print(f"  - 지금 달려 있는 안테나가 {longest_mm():g} mm 보다 길면 안 됩니다 (간격을 이 길이로 계산함"
+          + (f". 제원이 비어 있어 계산에 넣지 못한 안테나: {', '.join(blank)}" if blank else "") + ")")
+    print("  - 시편·홀더가 한 바퀴 도는 동안 닿는 것과 감길 케이블이 없어야 합니다")
+    if not yes("모두 맞으면 y 를 입력하세요. M5 가 바로 돕니다 (그 외 = 중단): "):
+        raise Abort("M5 가 한 바퀴 돌 자리를 확인하지 않음")
+
+
+def find_sample_zero(ctx: dict, ends: dict):
+    """M5 의 0도를 드라이브 원점 검색으로 정한다. M5 가 최대 한 바퀴 돌므로 두 혼이 먼 쪽 리미트(ends)에 있을 때만 한다.
+    부르기 전에 돌 자리가 있는지 사람이 확인해야 한다 (confirm_full_turn)."""
+    state, a = ctx["state"], SAMPLE_AXIS
+    check_outer(ends)       # 확인하는 동안 밀리지 않았는지
+    try:
+        act = mc.find_origin(a)
+    except mc.MotionAbort as ex:
+        raise Abort(str(ex))
+    # 원점 검색이 끝나면 카운터는 원점이 0 이다. 장착 확인에서 0도라고 확인받기 전에는 checked 가 없어 다음 실행이 쓰지 않는다
+    state.axes[a] = {"zero": mc.ZERO_FROM_ORIGIN_PULSE[a], "lo": act, "hi": act}
+    state.save()
+
+
+def leave_outer(ctx: dict, ends: dict):
+    """먼 쪽 리미트(ends)에서 시편 쪽으로 BACKOFF_MM 가서 리미트가 꺼지는지 확인한다."""
+    move(ctx, f"M1·M2: 시편 쪽으로 {BACKOFF_MM:g} mm (리미트가 꺼지는지 확인)",
+         {a: ends[a] + inward(a) * mc.to_pulse(a, BACKOFF_MM) for a in LINEAR},
+         {a: OUTER_MM_S for a in LINEAR}, LINEAR_ACCDEC_MS)
+    for a in LINEAR:
+        if on_outer(a, read(a)):
+            raise Abort(f"{a}: {BACKOFF_MM:g} mm 벗어났는데도 먼 쪽 리미트가 켜져 있습니다. 센서·배선을 확인하세요")
+
+
 def set_focus(ctx: dict):
-    """안테나 초점 설정: M1·M2 후퇴 -> M5, M3·M4 0도 -> 장착 확인 -> 초점 위치로 접근."""
+    """안테나 초점 설정: M1·M2 후퇴 -> (필요하면 M5 원점 검색) -> M5, M3·M4 0도 -> 장착 확인 -> 초점 위치로 접근."""
     state, antenna, travel = ctx["state"], ctx["antenna"], ctx["travel"]
     rotary = SAMPLE_AXIS in ctx["axes"]
     ends = to_outer_limit(state)
+    if ctx["home"]:
+        confirm_full_turn()
+        find_sample_zero(ctx, ends)
     if rotary:              # 혼을 뒤로 뺀 다음에 돌린다
         rotate(ctx, "M5: 0 도", {SAMPLE_AXIS: 0.0})
         rotate(ctx, "M3·M4: 0 도 (안테나 장착 전)", {a: 0.0 for a in HORNS})
@@ -494,30 +597,29 @@ def set_focus(ctx: dict):
     print(f"\n혼이 시편에서 가장 먼 위치에 있습니다. 좌우에 {antenna} 안테나({db.ANTENNAS[antenna]['model']})를 TE 편파 방향으로 장착하세요.")
     print("  혼 장착면 ~ 시편 중심 거리가 " + ", ".join(f"{a} {OUTER_DIST_MM[a]:g} mm" for a in LINEAR)
           + " 로 보이지 않으면 중단하세요 (OUTER_DIST_MM)")
-    new = [a for a in LINEAR if state.outer.get(a, (None,))[0] != OUTER_LIMIT[a]]
+    new = unmatched_outer(state)
     if new:
         print(f"  [알림] {'·'.join(new)}: 먼 쪽 리미트 위치를 지난번과 대조하지 못했습니다 (이어지는 기록이 없음). 위 거리를 꼭 재서 확인하세요")
     print("  M3·M4 는 " + ("0도(TE)에 있습니다" if rotary else "연결하지 않아 각도를 모릅니다. 0도(TE) 자세인지 눈으로 확인하세요"))
+    if ctx["home"]:
+        print("  M5 는 원점 검색으로 찾은 0도에 있습니다. 눈금이 0도이고 시편·홀더가 빔에 수직인지 눈으로 확인하세요")
     print("  다음 이동은 혼이 시편 쪽으로 다가갑니다: "
           + ", ".join(f"{a} {travel[a]:.3f} mm" for a in LINEAR) + f" ({FOCUS_MM_S:g} mm/s)")
-    if not yes("장착이 끝났고 두 혼이 TE 편파 방향이면 y 를 입력하세요 (그 외 = 중단): "):
-        raise Abort("안테나 장착을 확인하지 않음")
+    if not yes(f"장착이 끝났고 두 혼이 TE 편파 방향{', M5 가 0도' if ctx['home'] else ''}이면 y 를 입력하세요 (그 외 = 중단): "):
+        raise Abort("안테나 장착을 확인하지 않음" + (". M5 눈금이 0도가 아니었으면 00_motion_common_fsm.ZERO_FROM_ORIGIN_PULSE 를 "
+                                                 "확인하세요 (다음 실행은 원점을 다시 찾습니다)" if ctx["home"] else ""))
+    if ctx["home"]:
+        state.axes[SAMPLE_AXIS]["checked"] = 1
+        state.save()
     if rotary:
         check_axes(ctx, ROTARY)
     elif not yes("시편이 0도(빔에 수직)이거나 비어 있으면 y 를 입력하세요 (M5 를 연결하지 않아 코드가 모름. 그 외 = 중단): "):
         raise Abort("시편 각도를 확인하지 않음")
-    for a in LINEAR:        # 장착하는 동안 밀리지 않았는지
-        s = read(a)
-        if not (on_outer(a, s) and s["st"] & S.FFLAG_SERVOON and abs(s["act"] - ends[a]) <= mc.ARRIVE_TOL_PULSE):
-            raise Abort(f"{a}: 먼 쪽 리미트 위치에서 벗어났습니다 ({s['act'] - ends[a]:+d} pulse, {mc.flag_text(s['st'])})")
+    check_outer(ends)       # 장착하는 동안 밀리지 않았는지
+    for a in LINEAR:
         state.outer[a] = [OUTER_LIMIT[a], ends[a]]          # 사용자가 거리를 확인한 뒤에만 기록한다
 
-    move(ctx, f"M1·M2: 시편 쪽으로 {BACKOFF_MM:g} mm (리미트가 꺼지는지 확인)",
-         {a: ends[a] + inward(a) * mc.to_pulse(a, BACKOFF_MM) for a in LINEAR},
-         {a: OUTER_MM_S for a in LINEAR}, LINEAR_ACCDEC_MS)
-    for a in LINEAR:
-        if on_outer(a, read(a)):
-            raise Abort(f"{a}: {BACKOFF_MM:g} mm 벗어났는데도 먼 쪽 리미트가 켜져 있습니다. 센서·배선을 확인하세요")
+    leave_outer(ctx, ends)
     move(ctx, "M1·M2: 초점 위치로 (동시)", {a: ends[a] + ctx["offset"][a] for a in LINEAR},
          {a: FOCUS_MM_S for a in LINEAR}, LINEAR_ACCDEC_MS)
     check_axes(ctx, LINEAR)
@@ -532,7 +634,7 @@ def check_axes(ctx: dict, axes) -> dict:
     for a in axes:
         s = read(a)
         st = s["st"]
-        if (st & (mc.LIMIT_MASK | mc.ALARM_MASK | S.FFLAG_ERRORALL | S.FFLAG_EMGSTOP | S.FFLAG_MOTIONING)
+        if (st & (mc.LIMIT_MASK | mc.ALARM_MASK | S.FFLAG_ERRORALL | S.FFLAG_EMGSTOP | mc.RUNNING)
                 or not st & S.FFLAG_SERVOON):
             raise Abort(f"{a}: 측정할 수 없는 상태 ({mc.flag_text(st)})")
         err[a] = mc.to_unit(a, s["act"] - ctx["hold"][a])
@@ -681,8 +783,8 @@ def decide_focus(ctx: dict, status: dict):
         if not state.near(a, act[a]) or (a in at_zero and not status[a]["st"] & S.FFLAG_SERVOON):
             state.outer.pop(a, None)
     ctx["focus"] = "set"
-    if ctx["focus_only"] or not state.focused(antenna, ctx["offset"]):
-        return
+    if ctx["focus_only"] or ctx["home"] or not state.focused(antenna, ctx["offset"]):
+        return              # M5 원점 검색을 하려면 혼을 물려야 하므로 초점이 맞춰져 있어도 다시 맞춘다
     if not at_zero and all(state.trusted(a, status[a]) for a in LINEAR):
         ctx["focus"] = "ready"
     elif any(a not in at_zero and not state.near(a, act[a]) for a in LINEAR):
@@ -698,8 +800,10 @@ def decide_focus(ctx: dict, status: dict):
             ctx["confirmed"].update({a: read(a)["act"] for a in LINEAR})
 
 
-def decide_zero(ctx: dict, status: dict):
-    """M3~M5 의 0도 기준을 정한다. 기록이 있으면 실제 자세와 같은지, 없으면 지금 자세가 0도인지 묻는다."""
+def decide_zero(ctx: dict, status: dict, turn_problem=full_turn_problem):
+    """M3~M5 의 0도 기준을 정한다. 기록이 있으면 실제 자세와 같은지 묻는다. 없으면 M3·M4 는 지금 자세가 0도인지 묻고,
+    M5 는 원점 검색으로 정하기로 한다 (ctx["home"]). 원점 검색을 할 수 있는지는 움직이기 전에 여기서 확인한다.
+    turn_problem = 한 바퀴 돌 자리가 없으면 그 이유를 돌려주는 함수."""
     state = ctx["state"]
     known = [a for a in ROTARY if state.trusted(a, status[a])]
     if known:
@@ -710,10 +814,30 @@ def decide_zero(ctx: dict, status: dict):
             known = []
         elif ans not in ("y", "yes"):
             raise Cancel("M3~M5 자세를 확인한 뒤 다시 실행하세요")
-    ctx["rezero"] = [a for a in ROTARY if a not in known]
+    ctx["home"] = SAMPLE_AXIS not in known
+    if ctx["home"]:
+        problem = turn_problem()
+        if problem:
+            raise Abort(problem)
+        try:
+            speed = mc.org_speed(SAMPLE_AXIS)
+        except mc.MotionAbort as ex:
+            raise Abort(str(ex))
+        slow = mc.read_param(BOARD_ID[SAMPLE_AXIS], mc.SERVO2_ORGSEARCHSPEED)
+        print("\nM5 의 0도는 드라이브 원점 검색으로 정합니다. 두 혼을 먼 쪽 리미트까지 물리고, 한 번 더 확인받은 뒤 M5 가 + 방향으로 "
+              "최대 한 바퀴 돕니다.")
+        print(f"  원점 검색 속도: #14 = {speed} pps, 센서 경계 정밀 접근 #15 = {slow} pps")
+    ctx["rezero"] = [a for a in HORNS if a not in known]
     if ctx["rezero"]:
         names = "·".join(ctx["rezero"])
-        print(f"\n{names} 의 0도를 지금 자세로 정합니다. 0도 = M3·M4 는 TE 편파, M5 는 시편이 빔에 수직.")
+        print(f"\n{names} 의 0도를 지금 자세로 정합니다. 0도 = TE 편파. y 를 누르면 이 자세에서 + 쪽으로 {max(POL_DEG.values()):g} 도까지 "
+              "돌게 됩니다.")
+        for a in ctx["rezero"]:
+            r = state.axes.get(a, {})
+            last = [state.degree(a, r[k]) for k in ("lo", "hi")] if "zero" in r else [0.0]
+            if max(abs(d) for d in last) > ZERO_WARN_DEG:
+                print(f"  [주의] 마지막 기록에서 {a} 는 {' ~ '.join(dict.fromkeys(f'{d:+.1f}' for d in sorted(last)))} 도였습니다. 전원만 껐다 켰다면 "
+                      "지금도 그 자세입니다. 그러면 y 를 누르지 말고, 0도로 돌려놓은 뒤 다시 실행하세요")
         if not yes(f"{names} 가 지금 0도 자세이면 y (그 외 = 취소): "):
             raise Cancel("0도로 맞춘 뒤 다시 실행하세요")
         ctx["confirmed"].update({a: read(a)["act"] for a in ctx["rezero"]})
@@ -727,15 +851,10 @@ def open_vna(ctx: dict):
     except vna.VnaError as ex:
         raise Abort(f"{vna.NAME}: {ex}")
     vna.print_info(info)
-    found = ", ".join(f"{t['name']} ({t['param']})" for t in info["traces"])
     try:
-        ctx["rows"] = df.trace_rows(t["param"] for t in info["traces"])
+        ctx["rows"] = df.trace_rows(info["params"])
     except ValueError as ex:
-        raise Abort(f"{ex}. 읽은 trace: {found}. VNA 모듈의 TRACES 에 저장할 trace 이름을 적으세요")
-    absent = [n for n in df.SPARAMS if n not in ctx["rows"]]
-    if absent:
-        print(f"[알림] 읽는 trace: {found}. {', '.join(absent)} 도 저장하려면 VNA 모듈의 TRACES 에 trace 이름을 적으세요 "
-              "(Reflection_Raw.m 은 S11 을 읽습니다)")
+        raise Abort(f"{ex}. VNA 에서 읽은 S-파라미터: {', '.join(info['params'])}")
 
     f0, f1 = info["freq_hz"][0] / 1e9, info["freq_hz"][-1] / 1e9
     spec = db.ANTENNAS[ctx["antenna"]]
@@ -756,7 +875,7 @@ def check_vna_same(ctx: dict):
         new = ctx["vna"].open()
     except vna.VnaError as ex:
         raise Abort(f"{vna.NAME}: {ex}")
-    changed = [k for k in ("traces", "n_freq", "if_bw_hz", "power_dbm", "sweep_count") if old.get(k) != new.get(k)]
+    changed = [k for k in ("params", "n_freq", "if_bw_hz", "power_dbm", "sweep_count") if old.get(k) != new.get(k)]
     if "n_freq" not in changed and any(old["freq_hz"] != new["freq_hz"]):
         changed.append("freq_hz")
     if changed:
@@ -798,7 +917,7 @@ def servo_on_all(ctx: dict):
     state, confirmed = ctx["state"], ctx["confirmed"]
     if ctx["focus"] == "set":           # 쓰지 않기로 한 기록은 서보를 켜기 전에 지운다. 켠 뒤에 멈추면 다음 실행이
         state.antenna = None            # 옛 기록을 맞는 것으로 보기 때문
-    for a in ctx["rezero"]:
+    for a in ctx["rezero"] + ([SAMPLE_AXIS] if ctx["home"] else []):
         state.axes.pop(a, None)
     if ctx["focus"] == "keep":
         for a in LINEAR:
@@ -813,8 +932,7 @@ def servo_on_all(ctx: dict):
             if abs(act - confirmed[a]) > SERVO_JUMP_PULSE:
                 raise Abort(f"{a}: 자세를 확인한 뒤 {act - confirmed[a]:+d} pulse 움직였습니다. 다시 실행해 확인하세요")
             if a in ctx["rezero"]:      # 0도는 사용자가 확인한 때의 위치. 서보를 켤 때 튄 만큼은 첫 이동이 바로잡는다
-                state.axes[a] = {"zero": confirmed[a]}
-                state.track(a, min(act, confirmed[a]), max(act, confirmed[a]))
+                state.axes[a] = {"zero": confirmed[a], "lo": min(act, confirmed[a]), "hi": max(act, confirmed[a])}
             else:
                 state.track(a, act, act)
         # M1·M2 가 이미 맞춰져 있으면(ready) 기록한 자리가 기준이다. 나머지 축은 첫 이동 때 다시 정해진다
@@ -878,6 +996,78 @@ def abort(ctx: dict, connected: list, message: str):
                       "다시 실행해서 s 가 아니라 overwrite 를 고르세요."))
 
 
+def new_ctx(**values) -> dict:
+    """실행 하나의 상태. values 로 준 것 말고는 아직 정해지지 않은 값이다."""
+    return {"antenna": None, "travel": {}, "offset": {}, "state": State(), "hold": {}, "focus": None, "home": False, "rezero": [],
+            "confirmed": {}, "redo": [], "redo_n": 0, "vna": None, "vinfo": None, "rows": None, "log": None, "done": 0, **values}
+
+
+def run_safely(ctx: dict, work):
+    """ctx["axes"] 를 연결해 사전 확인하고 work(ctx, status) 를 부른다. Cancel (이동 전에 그만둠) 말고 어떻게 끊기든
+    연결한 축을 모두 감속 정지하고, 마지막에 연결을 닫는다."""
+    connected = []
+    try:
+        for a in ctx["axes"]:
+            if not mc.connect(BOARD_ID[a], mc.AXES[a]):
+                raise Abort(f"{a}: 연결 실패")
+            connected.append(a)
+        print("\n--- 사전 확인 (이동 없음) ---")
+        work(ctx, {a: precheck(a) for a in ctx["axes"]})
+    except Cancel as ex:
+        print(f"취소되었습니다. {ex}")
+    except Abort as ex:
+        abort(ctx, connected, str(ex))
+    except KeyboardInterrupt:
+        abort(ctx, connected, "Ctrl+C")
+    except EOFError:
+        abort(ctx, connected, "입력이 끊김")
+    except BaseException as ex:
+        abort(ctx, connected, f"오류: {ex!r}")
+        raise
+    finally:
+        with mc.hold_ctrl_c():
+            if ctx["vna"] is not None:
+                ctx["vna"].close()
+            mc.close_axes(connected)
+
+
+def run_measure(ctx: dict, status: dict):
+    """확인 -> 초점 설정 -> 측정. run_safely 가 부른다."""
+    antenna, axes, focus_only = ctx["antenna"], ctx["axes"], ctx["focus_only"]
+    if SAMPLE_AXIS in axes:
+        decide_zero(ctx, status)
+    decide_focus(ctx, status)
+    if USE_VNA and not focus_only:
+        open_vna(ctx)
+        choose_existing(ctx)
+
+    turn = ("M5 원점 검색 -> " if ctx["home"] else "") + ("M5·M3·M4 0도" if SAMPLE_AXIS in axes else "회전축은 움직이지 않음")
+    print("\nM1·M2: " + {"set": f"{antenna} 초점 위치로 맞춥니다 (먼 쪽 리미트까지 후퇴 -> {turn} -> 장착 확인 -> 접근)",
+                         "ready": f"이미 {antenna} 초점에 맞춰져 있어 움직이지 않습니다",
+                         "keep": f"지금 자리를 {antenna} 초점 위치로 씁니다 (사용자 확인)"}[ctx["focus"]])
+    if ctx["focus"] == "set":
+        note_pressed(status)
+    print("!! 모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요. 멈출 때는 Ctrl+C !!")
+    if not yes("진행하려면 y 를 입력하세요 (그 외 = 취소): "):
+        raise Cancel("움직이지 않았습니다")
+
+    if ctx["vna"] is not None:
+        ctx["log"] = RunLog(ctx)
+    servo_on_all(ctx)
+    if ctx["log"] is not None:
+        print(f"기록 파일: {ctx['log'].path}")
+    if ctx["focus"] == "set":
+        set_focus(ctx)
+    if ctx["log"] is not None:          # M5 의 0도는 초점 설정에서 정해질 수 있다
+        ctx["log"].meta["settings"]["zero_pulse"] = {a: ctx["state"].axes[a]["zero"] for a in ROTARY}
+        ctx["log"].save()
+    if not focus_only:
+        scan(ctx)
+        if ctx["log"] is not None:
+            ctx["log"].close("done")
+        print(f"\n=== 완료: {ctx['done']} 점 ===")
+
+
 def session(focus_only: bool):
     print("=== FSM " + ("안테나 초점 설정" if focus_only else "통합 측정") + " ===")
     q = ask_inputs(focus_only)
@@ -912,62 +1102,7 @@ def session(focus_only: bool):
         p["skip"] = False
 
     travel = focus_travel_mm(antenna)
-    ctx = {**q, "axes": axes, "focus_only": focus_only, "travel": travel, "offset": focus_offset(travel), "state": State(),
-           "hold": {}, "focus": None, "rezero": [], "confirmed": {}, "redo": [], "redo_n": 0, "vna": None, "vinfo": None, "rows": None,
-           "log": None, "done": 0}
-    connected = []
-    try:
-        for a in axes:
-            if not mc.connect(BOARD_ID[a], mc.AXES[a]):
-                raise Abort(f"{a}: 연결 실패")
-            connected.append(a)
-        print("\n--- 사전 확인 (이동 없음) ---")
-        status = {a: precheck(a) for a in axes}
-        if SAMPLE_AXIS in axes:
-            decide_zero(ctx, status)
-        decide_focus(ctx, status)
-        if USE_VNA and not focus_only:
-            open_vna(ctx)
-            choose_existing(ctx)
-
-        turn = "M5·M3·M4 0도" if SAMPLE_AXIS in axes else "회전축은 움직이지 않음"
-        print("\nM1·M2: " + {"set": f"{antenna} 초점 위치로 맞춥니다 (먼 쪽 리미트까지 후퇴 -> {turn} -> 장착 확인 -> 접근)",
-                             "ready": f"이미 {antenna} 초점에 맞춰져 있어 움직이지 않습니다",
-                             "keep": f"지금 자리를 {antenna} 초점 위치로 씁니다 (사용자 확인)"}[ctx["focus"]])
-        print("!! 모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요. 멈출 때는 Ctrl+C !!")
-        if not yes("진행하려면 y 를 입력하세요 (그 외 = 취소): "):
-            raise Cancel("움직이지 않았습니다")
-
-        if ctx["vna"] is not None:
-            ctx["log"] = RunLog(ctx)
-        servo_on_all(ctx)
-        if ctx["log"] is not None:
-            ctx["log"].meta["settings"]["zero_pulse"] = {a: ctx["state"].axes[a]["zero"] for a in ROTARY}
-            ctx["log"].save()
-            print(f"기록 파일: {ctx['log'].path}")
-        if ctx["focus"] == "set":
-            set_focus(ctx)
-        if not focus_only:
-            scan(ctx)
-            if ctx["log"] is not None:
-                ctx["log"].close("done")
-            print(f"\n=== 완료: {ctx['done']} 점 ===")
-    except Cancel as ex:
-        print(f"취소되었습니다. {ex}")
-    except Abort as ex:
-        abort(ctx, connected, str(ex))
-    except KeyboardInterrupt:
-        abort(ctx, connected, "Ctrl+C")
-    except EOFError:
-        abort(ctx, connected, "입력이 끊김")
-    except BaseException as ex:
-        abort(ctx, connected, f"오류: {ex!r}")
-        raise
-    finally:
-        with mc.hold_ctrl_c():
-            if ctx["vna"] is not None:
-                ctx["vna"].close()
-            mc.close_axes(connected)
+    run_safely(new_ctx(**q, axes=axes, focus_only=focus_only, travel=travel, offset=focus_offset(travel)), run_measure)
 
 
 def main(argv):

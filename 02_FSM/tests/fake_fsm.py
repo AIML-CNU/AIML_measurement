@@ -8,11 +8,17 @@ install(mc) 는 00_motion_common_fsm 과 이미 불러온 모든 모듈의 FAS_*
 import builtins
 import contextlib
 import math
+import os
 import sys
 import time as real_time
 import types
 
 import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "00_Common", "tests"))
+import fake_fastech     # noqa: E402
+fake_fastech.install()          # FASTECH 래퍼가 없는 곳(클라우드)에서만 대체 모듈을 넣는다
+fake_fastech.install_msvcrt()   # Windows 가 아닌 곳에서만
 
 OK, FAIL = 0, 133
 BLOCKED = []            # 막힌 실제 FAS 호출 이름. 비어 있어야 정상
@@ -67,6 +73,13 @@ class Axis:
         self.overrun = False        # True = 리미트에 닿아도 드라이브가 멈추지 않음 (고장)
         self.flip = False           # True = 속도 이동 방향과 리미트 배선이 둘 다 반대
         self.force = 0              # 위치와 관계없이 켜져 있는 리미트 비트 (배선 고장)
+        self.base = 0.0             # 기계 위치 - 카운터 (원점 검색이 카운터를 다시 정하면 바뀜)
+        self.sensor = None          # 원점 센서: 기계 위치 -> bool
+        self.home, self.turn = None, None   # 원점 검색이 끝나는 기계 위치와 한 바퀴 (pulse). home None = 끝나지 않음
+        self.coast = 0              # 감속 정지 명령 뒤 더 가는 거리 (pulse)
+        self.home_reverse = False   # True = 센서가 꺼진 자리에서도 반대쪽으로 찾음 (고장)
+        self.home_ok, self.home_pos = True, 0       # 원점 완료가 켜지는지, 끝난 뒤의 카운터
+        self.org = self.org_gap = self.home_done = False    # org = 원점 검색 중, org_gap = 검색 중 MOTIONING 이 꺼져 보임
 
     def step(self, dt):
         if not self.vel:
@@ -79,6 +92,9 @@ class Axis:
         if self.lo is not None and new <= self.lo and new < self.pos and not self.overrun:
             new, self.vel = float(self.lo), 0.0
         self.pos = new
+        if self.org and not self.vel:               # 원점에 도착: 드라이브가 카운터를 다시 정함
+            self.base += self.pos - self.home_pos
+            self.pos, self.target, self.org, self.home_done = float(self.home_pos), None, False, self.home_ok
 
 
 class Sim:
@@ -107,10 +123,11 @@ class Sim:
     def moving(self):
         return [a for a, ax in self.ax.items() if ax.vel]
 
-    def power_cycle(self):
-        """전원을 껐다 켬: 서보 OFF, 카운터 0 (기계 위치는 그대로라 리미트 자리가 옮겨짐)."""
-        for ax in self.ax.values():
+    def power_cycle(self, axes=None):
+        """전원을 껐다 켬 (axes 를 주면 그 드라이브만): 서보 OFF, 카운터 0 (기계 위치는 그대로라 리미트 자리가 옮겨짐)."""
+        for ax in (self.ax[a] for a in axes or self.ax):
             d = ax.pos
+            ax.base, ax.home_done = ax.base + d, False
             ax.lo, ax.hi = (None if v is None else v - d for v in (ax.lo, ax.hi))
             ax.pos, ax.vel, ax.target, ax.servo = 0.0, 0.0, None, False
 
@@ -145,7 +162,10 @@ class Sim:
         if ax.lo is not None and ax.pos <= ax.lo:
             st |= minus
         st |= S.FFLAG_SERVOON if ax.servo else 0
-        st |= S.FFLAG_MOTIONING if ax.vel else (S.FFLAG_INPOSITION if ax.servo else 0)
+        st |= S.FFLAG_MOTIONING if ax.vel and not (ax.org and ax.org_gap) else (S.FFLAG_INPOSITION if ax.servo else 0)
+        st |= S.FFLAG_ORIGINRETURNING if ax.org else 0
+        st |= S.FFLAG_ORIGINRETOK if ax.home_done else 0
+        st |= S.FFLAG_ORIGINSENSOR if ax.sensor and ax.sensor(ax.base + ax.pos) else 0
         if ax.alarm:
             st |= S.FFLAG_ERRORALL | ax.alarm
         return st, int(round(ax.pos)), act
@@ -191,12 +211,27 @@ class Sim:
         ax = self._ax(bd)
         return self._start(ax, "vel", None, pps, 1 if (direction == self.mc.CW) != ax.flip else -1)
 
+    def FAS_MoveOriginSingleAxis(self, bd):
+        """#14 속도로 다음 원점까지 가서 카운터를 home_pos 로 바꾼다 (경계 정밀 접근은 흉내 내지 않음).
+        장비에서 본 대로 센서가 꺼진 자리에서는 + 쪽, 켜진 자리에서는 - 쪽으로 간다."""
+        ax = self._ax(bd)
+        mech = ax.base + ax.pos
+        sign = -1 if ax.home_reverse or (ax.sensor and ax.sensor(mech)) else 1
+        n = 0 if ax.home is None else sign * math.ceil((sign * (mech - ax.home) + 1) / ax.turn)
+        target = None if ax.home is None else ax.home + n * ax.turn - ax.base
+        rc = self._start(ax, "org", target, ax.param[14], sign)
+        self.moves[-1]["sign"] = sign
+        ax.org, ax.home_done = rc == OK, False
+        return rc
+
     def FAS_MoveStop(self, bd):
         ax = self._ax(bd)
         self.stops.append(ax.name)
         if ax.name in self.stop_fail:
             return FAIL
-        ax.vel = 0.0
+        if ax.vel:
+            ax.pos += math.copysign(ax.coast, ax.vel)
+        ax.vel, ax.org = 0.0, False
         return OK
 
     def FAS_EmergencyStop(self, bd):
@@ -205,7 +240,7 @@ class Sim:
         if ax.name in self.estop_fail:
             self.estop_fail.remove(ax.name)
             return FAIL
-        ax.vel = 0.0
+        ax.vel, ax.org = 0.0, False
         return OK
 
 
@@ -219,6 +254,36 @@ def install(mc, limits=None) -> Sim:
             setattr(mc, name, getattr(sim, name))
     mc.time = Clock(sim)
     return sim
+
+
+class hold_file:
+    """다른 프로그램이 파일을 열고 있는 상태. close() 까지 그 파일을 바꾸거나 지우는 것이 PermissionError 로 실패한다.
+    Windows 는 실제로 열어 두고, 다른 곳은 열려 있어도 바꿀 수 있으므로 os.replace·os.remove 를 막아 흉내 낸다."""
+    REAL = os.name == "nt"
+
+    def __init__(self, path):
+        self.f, self.path, self.saved = open(path, "rb"), os.path.abspath(path), None
+        if not self.REAL:
+            self.saved = os.replace, os.remove
+            os.replace, os.remove = map(self._guard, self.saved)
+
+    def _guard(self, func):
+        def f(*paths, **kw):
+            if self.path in map(os.path.abspath, paths):
+                raise PermissionError(13, "다른 프로그램이 쓰는 중 (흉내)", self.path)
+            return func(*paths, **kw)
+        return f
+
+    def close(self):
+        self.f.close()
+        if self.saved:
+            (os.replace, os.remove), self.saved = self.saved, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 @contextlib.contextmanager
@@ -268,7 +333,7 @@ class FakeVna:
 
     def open(self):
         self.connected = True
-        return {"traces": [{"name": f"Trc{i}", "param": p} for i, p in enumerate(self.params, 1)],
+        return {"params": list(self.params),
                 "n_freq": self.n, "freq_hz": self.freq}
 
     def sweep(self):

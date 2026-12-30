@@ -26,6 +26,7 @@ import tempfile
 import importlib
 import contextlib
 import traceback
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(HERE)
@@ -35,6 +36,7 @@ for _p in (COMMON, MOD, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 import fake_drive as fd     # noqa: E402
+from fake_drive import fake_fastech     # noqa: E402
 
 _MISSING = object()
 FASTECH_NAMES = {"FAS_EziMOTIONPlusE", "FAS_EziMOTIONPlusE_Internal", "MOTION_DEFINE", "MOTION_EziSERVO2_DEFINE",
@@ -69,10 +71,11 @@ def _spy(sim, mod, orig):
 
 
 def run_session(module_name, overrides=None, answer="y", faults=None, start_mm=None, entry="session",
-                vna=None, spy=True, limits_edit=None, sim=None, **sim_kw):
+                vna=None, spy=True, limits_edit=None, sim=None, log_dir=None, **sim_kw):
     """module_name.session() (entry) 을 가짜 드라이브로 실행. (sim, 출력 문자열).
     vna: FakeVna 객체 또는 sim -> 객체 함수 (모듈들의 vna 자리에 넣음). limits_edit: dict 를 고치는 함수.
     sim: 앞 실행의 sim 을 이어 씀 (위 설명). sim_kw: fake_drive.Sim 옵션 (params, origin_ok, log_status, seed, ...).
+    log_dir: 기록 폴더 (앞 실행의 기록에 이어 할 때 그 실행의 sim.log_dir). None 이면 새 임시 폴더.
     sim.session_exc: session 이 밖으로 낸 예외 (없으면 None). sim.log_dir: 이번 실행의 기록 폴더.
     sim.range_file: 02 의 범위 기록 자리. sim.runs: 이 sim 으로 실행한 횟수. sim.t_start: 이번 실행 시작 가상 시각."""
     os.makedirs(RUNS, exist_ok=True)
@@ -108,7 +111,7 @@ def run_session(module_name, overrides=None, answer="y", faults=None, start_mm=N
     if bad:
         sim.detach()
         raise RuntimeError(f"real FAS names not blocked: {bad}")
-    sim.tmp, sim.log_dir = tmp, os.path.join(tmp, "scan_logs")
+    sim.tmp, sim.log_dir = tmp, log_dir or os.path.join(tmp, "scan_logs")
     sim.runs += 1
     sim.t_start = sim.now
 
@@ -266,7 +269,7 @@ def check_clean_run(name, sim, out, frames, plan, cfg, mc, search=True, std=True
           rows is not None and len(rows) == n and meta["status"] == "done"
           and all(abs(float(r[c])) <= cfg["POS_TOL_MM"] * 1000 for r in rows for c in ("x_err_um", "y_err_um", "z_err_um")),
           f"rows={None if rows is None else len(rows)} status={meta and meta['status']}")
-    refp = (meta or {}).get("reference", {}).get("ccw_end_pulse")
+    refp = ((meta or {}).get("runs") or [{}])[-1].get("reference", {}).get("ccw_end_pulse")
     check(f"{name}: json reference = the drive position of each real -LIMIT",
           refp == {a: sim.axes[a].ccw for a in "xyz"}, (refp, {a: sim.axes[a].ccw for a in "xyz"}))
 
@@ -403,6 +406,128 @@ def search_time(sim):
     return max(vel) - min(org) if org and vel else None
 
 
+def resume_name(out):
+    """중단 출력이 알려 준 RESUME_FILE 값."""
+    m = re.search(r'RESUME_FILE = "(\w+)"', out)
+    return m and m.group(1)
+
+
+def log_name(sim):
+    csvs = glob.glob(os.path.join(sim.log_dir, "*.csv"))
+    return os.path.basename(csvs[0])[:-4] if len(csvs) == 1 else None
+
+
+def test_resume(vb, scan, mc):
+    """RESUME_FILE: 중단된 스캔을 같은 파일에 이어 저장하는지, 이어 하면 안 되는 것을 움직이기 전에 거부하는지."""
+    import numpy as np
+    n = len(plan_for(scan, vb)[1]["path"])
+
+    def fvna(**kw):
+        return lambda s: fd.FakeVna(s, sweep_s=0.2, **kw)
+
+    def broken(at=10):
+        """at 번째 스윕에서 VNA 오류로 중단된 스캔. (sim, 기록 이름, 확장자 없는 경로)"""
+        sim, out = run_session("02_xy_scan", vb, vna=fvna(fail_at_sweep=at))
+        name = resume_name(out)
+        return sim, name, name and os.path.join(sim.log_dir, name)
+
+    def sdata(base):
+        return np.array(np.load(base + "_sdata.npy", mmap_mode="r"))
+
+    def check_joined(label, sim, out, start, old):
+        rows, meta = read_log(sim)
+        common_ok(label, sim)
+        check(f"{label}: scan done from point {start}, still one csv, rows 0-{n - 1} once each, in order",
+              "=== 스캔 완료" in out and [p["k"] for p in sim.points] == list(range(start, n))
+              and rows and [r["k"] for r in rows] == [str(k) for k in range(n)]
+              and all(None not in r and None not in r.values() for r in rows),        # 칸 수가 맞는 온전한 줄
+              (len(sim.points), rows and len(rows), out[-500:]))
+        sd = sdata(os.path.join(sim.log_dir, log_name(sim)))
+        check(f"{label}: old data kept, new data written, no hole",
+              np.array_equal(sd[:start], old[:start]) and not np.isnan(sd).any() and sd[start, 0, 0] == complex(1, -1))
+        runs = meta["runs"]
+        check(f"{label}: json = done, two runs (0, {start}), first one closed as aborted",
+              meta["status"] == "done" and meta["last_done_k"] == n - 1 and [r["start_k"] for r in runs] == [0, start]
+              and [(r["status"], r["last_done_k"]) for r in runs] == [("aborted", start - 1), ("done", n - 1)], runs)
+
+    # 전원을 켜 둔 채 이어 하기 (범위 기록 사용)
+    sim, name, base = broken()
+    old, log_dir = sdata(base), sim.log_dir
+    sim, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(), sim=sim, log_dir=log_dir)
+    check_joined("resume with drives still on", sim, out, 9, old)
+    # 다 끝난 기록에 RESUME_FILE 이 남아 있으면
+    sim2, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(), log_dir=log_dir)
+    check("RESUME_FILE left over from a finished scan: refused before connecting",
+          "이미 끝난 스캔" in out and sim2.total_calls() == 0 and not sim2.prompts, out[-300:])
+
+    # 두 번 중단되고 전원도 껐다 켠 뒤 (범위 탐색을 다시 함)
+    sim, name, base = broken()
+    sim, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(fail_at_sweep=6), sim=sim, log_dir=sim.log_dir)
+    rows, meta = read_log(sim)
+    check("second interruption while resuming: same record name printed, 14 points so far",
+          resume_name(out) == name and "끝낸 점: 13 번" in out and len(rows) == 14 and len(meta["runs"]) == 2, out[-300:])
+    sim.power_cycle()
+    sim, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(), sim=sim, log_dir=sim.log_dir)
+    rows, meta = read_log(sim)
+    check("resume after a power cycle: range searched again, centre compared, scan done in the same files",
+          "범위 탐색" in out and "격자 중심이 앞 기록과 같은지 확인" in out and "=== 스캔 완료" in out
+          and [r["k"] for r in rows] == [str(k) for k in range(n)] and not np.isnan(sdata(base)).any()
+          and [r["start_k"] for r in meta["runs"]] == [0, 9, 14], out[-500:])
+
+    # 파이썬이 강제로 끝난 기록: json 은 running, csv 마지막 줄은 쓰다 말았고, 그 줄의 측정 데이터 하나가 디스크에 없음
+    def kill_like(base, hole=None):
+        with open(base + ".json", encoding="utf-8") as f:
+            meta = json.load(f)
+        meta["status"] = meta["runs"][-1]["status"] = "running"
+        meta["last_done_k"] = None
+        with open(base + ".json", "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        with open(base + ".csv", "ab") as f:
+            f.write(b"9,3,1,-30.0")
+        if hole is not None:
+            d = np.load(base + "_sdata.npy", mmap_mode="r+")
+            d[hole, 1, -1] = complex(float("nan"), 0)
+            d.flush()
+    for label, hole, start in (("killed run with a half-written csv line", None, 9),
+                               ("killed run with a hole in the data at point 7", 7, 7)):
+        sim, name, base = broken()
+        kill_like(base, hole)
+        old = sdata(base)
+        sim, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(), sim=sim, log_dir=sim.log_dir)
+        check_joined(label, sim, out, start, old)
+
+    # 이어 하면 안 되는 경우. 앞 기록은 그대로 남아야 한다
+    sim, name, base = broken()
+    files = lambda: {p: open(p, "rb").read() for p in sorted(glob.glob(base + "*"))}
+    before = files()
+    for label, ov, text in (("another STEP_MM", {"STEP_MM": 30.0}, "STEP_MM 60.0 -> 30.0"),
+                            ("another Z_POS_MM", {"Z_POS_MM": 60.0}, "Z_POS_MM"),
+                            ("USE_VNA off", {"USE_VNA": False}, "USE_VNA"),
+                            ("a record that does not exist", {"RESUME_FILE": "scan_19990101_000000"}, "읽지 못했습니다")):
+        s2, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name, **ov}, vna=fvna(), log_dir=sim.log_dir)
+        check(f"resume with {label}: refused before connecting, files untouched",
+              "[중단]" in out and text in out and s2.total_calls() == 0 and not s2.prompts and files() == before, out[-300:])
+    for label, kw, text in (("another IFBW", {"if_bw_hz": 100.0}, "if_bw_hz"), ("other frequency points", {"n_freq": 21}, "n_freq"),
+                            ("fewer S-parameters", {"params": ("S21",)}, "params")):
+        s2, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(**kw), log_dir=sim.log_dir)
+        check(f"resume with {label}: refused before the y prompt, no move, files untouched",
+              "앞 기록과 다릅니다" in out and text in out and not s2.moves() and not s2.prompts and files() == before, out[-300:])
+    with open(base + ".json", encoding="utf-8") as f:
+        meta = json.load(f)
+    meta["center_mm_from_ccw_end"]["x"] += 0.1
+    with open(base + ".json", "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+    before = files()
+    s2, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": name}, vna=fvna(), sim=sim, log_dir=sim.log_dir)
+    check("resume with the grid centre 0.1 mm off: aborted before x or y moved, no point, files untouched",
+          "격자 중심이 앞 기록과" in out and "[중단]" in out and not s2.points and files() == before
+          and not [m for m in s2.moves() if m["t"] >= s2.t_start and m["axis"] in "xy"], out[-400:])
+    sim, out = run_session("02_xy_scan", vb, vna=fvna(fail_at_sweep=1))
+    check("abort before the first point: no RESUME_FILE hint", "끝낸 점은 없습니다" in out and resume_name(out) is None)
+    s2, out = run_session("02_xy_scan", {**vb, "RESUME_FILE": log_name(sim)}, vna=fvna(), log_dir=sim.log_dir)
+    check("resume of a record without any point: refused before connecting", "끝낸 점이 없습니다" in out and s2.total_calls() == 0)
+
+
 def main():
     full = "--full" in sys.argv
     t_real0 = time.perf_counter()
@@ -412,6 +537,10 @@ def main():
     check("self-check: 02/01 not imported before the fake is installed", not pre, pre)
     mc = importlib.import_module("00_motion_common_pnf")
     n_real = len([n for n in vars(mc) if n.startswith("FAS_")])
+    n_min = len(fake_fastech.FUNCTIONS) if fake_fastech.ACTIVE else 201        # 진짜 래퍼는 이름이 200 개가 넘는다
+    if not fake_fastech.ACTIVE:         # 진짜 래퍼가 있는 PC 에서만 대조할 수 있다
+        diff = fake_fastech.differences()
+        check("self-check: fake_fastech names and numbers match the loaded FASTECH wrapper", not diff, diff[:5])
     sim = fd.install(mc)
     scan = importlib.import_module("02_xy_scan")
     tr = importlib.import_module("01_travel_range_test")
@@ -420,7 +549,7 @@ def main():
     kinds = [getattr(getattr(mc, n), fd.FAKE_TAG) for n in vars(mc) if n.startswith("FAS_")]
     check(f"self-check: every FAS_* in {len(mods)} project/fastech modules is a fake or stub "
           f"(mc: {kinds.count('fake')} fake + {kinds.count('stub')} stub of {n_real})",
-          not bad and n_real > 200 and len(kinds) == n_real, bad[:5])
+          not bad and n_real >= n_min and len(kinds) == n_real, bad[:5])
     check(f"self-check: the {len(fd.Sim.FAKE_NAMES)} emulated names are fakes in mc",
           all(getattr(getattr(mc, n), fd.FAKE_TAG) == "fake" for n in fd.Sim.FAKE_NAMES))
     fe = sys.modules.get("FAS_EziMOTIONPlusE")
@@ -640,10 +769,14 @@ def main():
         ms.update({k: {"end": None, "to_u": None, "kind": None} for k in range(1, 30) if k not in ms})
         if name.startswith("alarm on x"):
             check(f"{name}: x motion ended by the alarm, abort printed restart index",
-                  ms[10]["end"] == "alarm" and "START_INDEX = 5" in out, (ms[10]["end"], out[-300:]))
+                  ms[10]["end"] == "alarm" and "끝낸 점: 4 번" in out and resume_name(out) == log_name(sim),
+                  (ms[10]["end"], out[-300:]))
         elif name.startswith("comm loss on x status"):
             check(f"{name}: x decelerated by FAS_MoveStop; E-stop sent only as unverified last resort",
                   ms[10]["end"] == "movestop" and "FAS_EmergencyStop" in out, ms[10]["end"])
+            dt = sim.calls("FAS_MoveStop", "x", after=fault_time(sim))[0]["t"] - fault_time(sim)
+            check(f"{name}: read again for COMM_RETRY_S, then FAS_MoveStop ({dt:.2f} s after the fault)",
+                  mc.COMM_RETRY_S <= dt <= mc.COMM_RETRY_S + 0.1, dt)
         elif name.startswith("comm loss on x for every"):
             check(f"{name}: code warns to press the hardware E-STOP", "하드웨어 E-STOP 을 누르세요" in out)
         elif name.startswith("x stroke"):
@@ -684,10 +817,26 @@ def main():
             check(f"{name}: z's origin search (moving away from AUT) decelerated, x and y never moved",
                   zm and zm[0]["kind"] == "org" and zm[0]["end"] == "movestop"
                   and not [m for m in sim.motions if m["axis"] in "xy"], [(m["axis"], m["end"]) for m in sim.motions])
+            dt = sim.calls("FAS_MoveStop", "z", after=fault_time(sim))[0]["t"] - fault_time(sim)
+            check(f"{name}: no waiting for a retry in an origin search ({dt:.3f} s)", dt < 0.05, dt)
         elif name.startswith("Ctrl+C during the fast"):
             fm = [m for m in sim.motions if m["move_no"] == 3 and m["axis"] in "xy"]
             check(f"{name}: both fast moves decelerated by FAS_MoveStop", len(fm) == 2
                   and all(m["end"] == "movestop" for m in fm), [(m["axis"], m["end"]) for m in fm])
+
+    # 잠깐 끊긴 상태 읽기: 점 사이 이동과 멈춘 뒤 확인은 다시 읽고 계속, 리미트 탐색·원점 검색은 바로 정지
+    blip = [dict(x10, kind="comm", frac=0.4, duration_s=0.3),                                      # x 이동 중
+            {"kind": "comm", "axis": "z", "move_axis": "x", "at_move": 12, "delay_s": 0.45, "duration_s": 0.3}]    # 멈춘 뒤 확인
+    sim, out = run_session("02_xy_scan", base, faults=blip)
+    f30, p30, c30 = plan_for(scan, base)
+    failed = Counter(e["axis"] for e in sim.calls("FAS_GetAllStatus") if e["rc"] != 0)
+    check("two short comm failures (0.3 s in a move, 0.3 s at the position check): reads really failed in both, "
+          "one notice for the move", failed["x"] > 5 and failed["z"] > 5 and out.count("상태 읽기가 잠깐 실패했다가 돌아옴") == 1,
+          (failed, out.count("돌아옴")))
+    check_clean_run("two short comm failures", sim, out, f30, p30, c30, mc)
+    for what, f in (("x limit search", {"axis": "x", "at_move": 2}), ("x origin search", {"axis": "x", "at_move": 1})):
+        sim, out = run_session("02_xy_scan", base, faults=[dict(f, kind="comm", frac=0.3, duration_s=0.1)])
+        check_abort(f"short comm failure (0.1 s) during the {what} stops at once", sim, out, "통신")
 
     def dead_x_sensor(data):
         data["x"]["origin_sensor_mm_from_ccw_end"] = []
@@ -779,7 +928,9 @@ def main():
     check_abort("VNA error at sweep 10", sim, out, "점 9: Fake VNA 측정 실패", tf=tf)
     rows, meta = read_log(sim)
     check("VNA error at sweep 10: csv has points 0-8, json aborted, restart index 9",
-          rows and len(rows) == 9 and meta["status"] == "aborted" and "START_INDEX = 9" in out)
+          rows and len(rows) == 9 and meta["status"] == "aborted" and "끝낸 점: 8 번" in out
+          and resume_name(out) == log_name(sim))
+    test_resume(vb, scan, mc)
 
     # ---------------- 7. 알려진 동작 시연 (PASS/FAIL 개수에 넣지 않음) ----------------
     print("\n[info] behaviour demonstrations (not counted):")

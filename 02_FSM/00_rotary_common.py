@@ -5,7 +5,7 @@
 # 01_range_test_m3m4.py 와 01_range_test_m5.py 가 씁니다. 이 파일만 실행하면 아무 일도 하지 않습니다.
 # 이동·정지는 00_motion_common_fsm.run_group 을 그대로 씁니다 (이상이 생기면 감속 정지).
 #
-# [환산값을 모르는 상태에서 움직이는 방법]
+# [환산값을 모르는 상태에서 움직이는 방법]  (01_range_test_m3m4 만. 01_range_test_m5 는 원점 검색을 쓰고 pulse 로만 움직임)
 #   probe  : PROBE_START_PULSE 만 움직이고 사용자가 돌아간 각도를 입력. 2 도(PROBE_OK_DEG) 미만이면 5 배로 늘림.
 #            직전 이동이 2 도 미만이었으므로 다음 위치는 시작점에서 10 도를 넘지 않음.
 #   refine : 개략값으로 REFINE_DEG 를 돌려 개략값을 다듬음.
@@ -13,10 +13,10 @@
 #
 # [정밀 측정]
 #   measure_points : 시작점 기준 여러 각도에 멈춰 입력한 각도로 직선 맞춤 (CW 로 갈 때와 CCW 로 갈 때 따로 -> 백래시)
-#   measure_turn   : 같은 방향(CW)으로 돌며 원점 센서가 켜지는 두 지점 사이 pulse = 360 도
+#   measure_turn   : 같은 방향(CW)으로 돌며 원점 센서가 켜지는 두 지점 사이 pulse = 360 도 (개략값이 필요함. 지금 부르는 코드 없음)
 #
 # [각도 부호] 사용자가 입력하는 각도는 코드가 안내하는 방향에서 봤을 때 시계 방향이 + 입니다.
-#   결과의 cw_is_clockwise 가 "드라이브 CW(+pulse) 가 그 방향에서 봤을 때 시계 방향인가" 입니다.
+#   결과의 cw_is_clockwise 가 "드라이브 CW(+pulse) 가 그 방향에서 봤을 때 시계 방향인가" 입니다 (01_range_test_m5 는 묻지 않아 null).
 #####################################################################
 
 import sys
@@ -57,8 +57,8 @@ TURN_TOL = 0.10                 # 두 켜짐 사이가 개략값으로 360 도�
 RESID_WARN_DEG = 0.5            # 직선 맞춤에서 가장 크게 벗어난 점이 이보다 크면 다시 재라고 알림
 
 MOTOR_PULSE_REV = {             # 모터 1 회전 pulse. 감속비 표시에만 씀 (pulse/deg 측정값에는 영향 없음)
-    "M3": 10000, "M4": 10000,   #   #0 = 8
-    "M5": 16000,                #   #0 = 16000 을 pulse/rev 로 읽은 가정 (미확인)
+    "M3": 10000, "M4": 10000,   #   #0 = 8, 모터 EzM2-42S-A (엔코더 10000 pulse/rev)
+    "M5": 16000,                #   #0 = 16000, 모터 EzM2-28L-D (엔코더 16000 pulse/rev)
 }
 # ============================================================
 
@@ -251,7 +251,7 @@ def measure_turn(axis: str) -> dict:
 
 
 # ------------------------- 결과 -------------------------
-def report(axis: str, r: dict, sign: int, view: str):
+def report(axis: str, r: dict, sign, view: str):
     k, pm, rev = r["pulse_per_deg"], r["pm"], MOTOR_PULSE_REV[axis]
     ratio, ratio_pm = k * 360 / rev, pm * 360 / rev
     n = max(1, round(ratio))
@@ -259,15 +259,15 @@ def report(axis: str, r: dict, sign: int, view: str):
     print(f"\n==================== {axis} 결과 ====================")
     print(f"  측정값   : {k:.3f} ± {pm:.3f} pulse/deg  (1 pulse = {1 / k:.6f} 도)")
     print(f"  한 바퀴  : {k * 360:.0f} pulse")
-    print(f"  방향     : CW(+pulse) = {view} 볼 때 {'시계' if sign > 0 else '반시계'} 방향")
-    print(f"  감속비   : {ratio:.3f} ± {ratio_pm:.3f} (모터 1 회전 {rev} pulse 기준"
-          + (", 미확인 가정)" if axis == "M5" else ")"))
+    if sign is not None:
+        print(f"  방향     : CW(+pulse) = {view} 볼 때 {'시계' if sign > 0 else '반시계'} 방향")
+    print(f"  감속비   : {ratio:.3f} ± {ratio_pm:.3f} (모터 1 회전 {rev} pulse 기준)")
     if fits:
         print(f"  감속비가 정수 {n}:1 이라면 {rev * n / 360:.6f} pulse/deg 입니다 (측정 범위 안. 명판·사양서로 확인하세요).")
     else:
         print("  측정 범위 안에서 정수 감속비 하나로 정해지지 않습니다. 명판·사양서의 감속비를 확인하세요.")
     entry = {"measured_at": datetime.datetime.now().isoformat(timespec="seconds"), "ip": mc.ip_text(mc.AXES[axis]),
-             "cw_is_clockwise": sign > 0, "view": view, "motor_pulse_rev": rev,
+             "cw_is_clockwise": None if sign is None else sign > 0, "view": view, "motor_pulse_rev": rev,
              "gear_ratio": round(ratio, 4), "gear_ratio_pm": round(ratio_pm, 4), **r}
     entry["pulse_per_deg"], entry["pm"] = round(k, 4), round(pm, 4)
     data = {}
@@ -298,11 +298,15 @@ def precheck(axis: str) -> dict:
           f"원점 센서 {'켜짐' if s['st'] & S.FFLAG_ORIGINSENSOR else '꺼짐'}")
     if s["st"] & mc.LIMIT_MASK:
         raise Abort(f"{axis}: 리미트가 켜져 있습니다. 리미트에서 벗어난 위치로 옮긴 뒤 다시 실행하세요")
+    if s["st"] & mc.RUNNING:
+        raise Abort(f"{axis}: 이미 움직이고 있습니다. 다른 프로그램(MainGUIPlusE 등)을 끄고 다시 실행하세요")
     return s
 
 
-def run(title: str, axes, notes, view: str, refine_deg: float, measure):
-    """축을 하나씩: 확인 -> 서보 ON -> 개략값 -> measure(axis, start, sign) -> 저장 -> 시작 위치로 복귀."""
+def run(title: str, axes, notes, view: str, refine_deg, measure, back=goto, check=None):
+    """축을 하나씩: 확인 -> 서보 ON -> 개략값 -> measure(axis, start, sign) -> 저장 -> 시작 위치로 복귀(back).
+    check(axis) = y 를 받기 전에 더 확인할 것 (이동 없음). refine_deg 가 None 이면 개략값을 구하지 않고 도는 방향도 모른다
+    (sign = None). back 이 None 이면 되돌아가지 않는다."""
     print("=" * 62 + f"\n {title}: {', '.join(axes)}\n" + "=" * 62)
     saved, connected = dict(mc.PULSE_PER_UNIT), []
     try:
@@ -313,6 +317,8 @@ def run(title: str, axes, notes, view: str, refine_deg: float, measure):
             connected.append(axis)
             mc.PULSE_PER_UNIT[axis] = None       # 처음부터 다시 잼 (메모리에서만)
             precheck(axis)
+            if check:
+                check(axis)
             for line in notes:
                 print("  " + line)
             print("  멈출 때는 Ctrl+C (감속 정지), 입력 중에는 q.")
@@ -323,9 +329,10 @@ def run(title: str, axes, notes, view: str, refine_deg: float, measure):
             if not mc.clear_error_if_any(mc.BOARD_ID[axis]) or not mc.servo_on(mc.BOARD_ID[axis]):
                 raise Abort(f"{axis}: 알람 리셋 또는 서보 ON 실패")
             start = read(axis)["act"]
-            _, sign = find_rough(axis, start, refine_deg)
+            sign = None if refine_deg is None else find_rough(axis, start, refine_deg)[1]
             report(axis, measure(axis, start, sign), sign, view)
-            goto(axis, start, f"{axis} 시작 위치로 복귀")
+            if back:
+                back(axis, start, f"{axis} 시작 위치로 복귀")
             ACTIVE.clear()
         print("\n완료.")
     except Abort as ex:
