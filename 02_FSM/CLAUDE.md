@@ -139,6 +139,9 @@ tests/                  02_fsm_measure, 99_fsm_measure_test, 01_range_test_m5 �
 - #26 리미트 센서 방향 (M1~M4, 읽지 않음)
 - ZNA LAN 주소 (PNF 에서도 아직 비어 있음), 채널, 평균(Average) 기능을 켰을 때 점마다 스윕이 섞이는지
 - 안테나 제원 (`00_antenna_db.py` 의 focal_mm, length_mm 등. 사용자가 넣음)
+- Ku·K 렌즈 혼의 모델. `00_antenna_db.py` 의 이름은 확정이 아니다. 렌즈 테두리 지름을 자로 재서 정한다.
+  Ku: 코드와 사진의 비율은 LHA-F-WR62 (162 mm), 사용자가 말한 것은 LHA-30-WR62 (272 mm).
+  K: 코드는 LHA-F-WR42 (144 mm), 사진에서 읽은 것은 SAQ-233039-396-S1 (85 mm).
 - 02_fsm_measure.py 의 `OUTER_DIST_MM`, `HOLDER_HALF_WIDTH_MM`, `HOLDER_HALF_DEPTH_MM`,
   `ROT_RANGE_DEG` 의 M5 (뜻은 README.txt 6 장)
 - 혼 장착부가 혼의 회전 방향을 M3·M4 에 대해 늘 같은 각도로 고정하는지 (아니면 안테나를 바꿀 때마다 TE 자세를 맞춰야 함)
@@ -159,9 +162,20 @@ tests/                  02_fsm_measure, 99_fsm_measure_test, 01_range_test_m5 �
 - 원점 센서가 켜진 구간: -끝에서 M1 약 212.6 ~ 227.2 mm, M2 약 212.2 ~ 226.3 mm (20 mm/s 로 지나며 잼, 경계 해상도 약 0.25 mm).
 - 좌표 기준은 power_on 이다 (전원을 끄면 json 의 끝 위치 pulse 는 무효, 길이만 유효).
 
+## 아직 고치지 않은 코드 문제 (02_fsm_measure.py)
+
+고치면 이 목록에서 지운다. 이동·안전 코드이므로 고치기 전에 사용자에게 방법을 설명하고, 고친 뒤에는 그 확인을 지웠을 때 실패하는 시험을 함께 둔다.
+
+- **`servo_on_all`: 초점을 그대로 쓸 때(focus = `keep`) 서보를 켜면서 밀린 만큼이 기록에 남지 않는다.** M1·M2 가 밀린 자리(최대
+  `SERVO_JUMP_PULSE` 200 pulse = 0.2 mm)를 새 기준(`hold`)으로 삼으므로, `check_axes` 가 오차 0 으로 보고 `POS_TOL_MM` (0.05 mm)
+  확인을 통과시킨다. 측정 뒤에 위치를 한 번 더 확인해도 같은 기준과 비교하므로 잡지 못한다. `ready` 는 기록한 자리를 기준으로 삼아 이 문제가 없다.
+- **`set_focus`: M5 의 0도 기록을 쓸 수 있으면 홀더-렌즈 간격을 확인하지 않고 M5 를 0도로 돌린다.** 간격 확인(`full_turn_problem`)은
+  원점 검색을 할 때(`ctx["home"]`)만 한다. 두 혼은 먼 쪽 리미트에 있어 부딪힐 가능성은 낮다.
+
 ## 참고 자료
 
 - `..\CLAUDE.local.md` 의 Measurements 폴더 아래 `03_System\02_구성` : FSM 도면(FSM system_2D.pdf), 구성(FSM system.pptx),
   측정실 배치도 (FSM 테이블 2400 x 2400 mm)
 - `...\03_System\99_모터제어프로그램 및 예제 파일` : FASTECH GUI 설치 파일, Python 예제, 설명서
-- 렌즈 혼: X SAQ-103039-90-S1, Ku LHA-F-WR62, K LHA-F-WR42, Ka SAQ-333039-28-S1
+- 렌즈 혼 (`00_antenna_db.py` 에 적힌 이름): X SAQ-103039-90-S1, Ku LHA-F-WR62, K LHA-F-WR42, Ka SAQ-333039-28-S1.
+  Ku·K 는 확정이 아니다 ("아직 모르는 값" 참고)
