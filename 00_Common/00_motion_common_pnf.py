@@ -1,37 +1,7 @@
 # -*- coding: utf-8 -*-
-#####################################################################
-# 00_motion_common_pnf.py  (PNF 공용 모듈)
-#
-# Ezi-SERVO2 Plus-E 축을 다루는 공용 설정(시스템 제원)·기본 동작 함수 모음입니다 (FASTECH 예제 기반).
-# 01(사양 확인), 02 이후(스캔), 99(시험)가 씁니다. 이 모듈은 다른 번호의 파일이나 그 기록을 읽지 않습니다.
-# 이름이 숫자로 시작해 import 문으로는 못 부릅니다. 쓰는 쪽은 importlib.import_module("00_motion_common_pnf") 로 부릅니다.
-#
-# [이동 함수]
-#   - run_group: 한 축 또는 여러 축에 이동(위치 이동 abs_spec / 리미트까지 속도 이동 vel_spec / 원점 검색 org_spec)을
-#     거의 동시에 보내고 함께 본다. 한 축이라도 이상이면 그 축들을 모두 감속 정지하고 MotionAbort.
-#   - back_off_limits: 리미트가 켜진 축을 반대쪽으로 조금 옮긴다.
-#   - 상태 읽기가 실패하면: 위치 이동(abs_spec)과 멈춰 있을 때는 COMM_RETRY_S 동안 다시 읽고, 계속 실패하면 정지한다
-#     (위치 이동은 드라이브가 목표에서 스스로 멈춘다). 리미트까지 가는 이동과 원점 검색은 코드가 상태를 보며
-#     거리 상한을 지키는 이동이라 한 번만 실패해도 바로 감속 정지한다.
-#   - set_origin_params: 원점 검색 파라미터(#14~#18, origin_params 로 만듦)를 RAM 에만 쓴다 (org_spec 전에).
-#     #19 오프셋·#21 센서 논리는 0 인지 읽어서 확인만 한다.
-#
-# [이동·정지 원칙] (CLAUDE.md 안전 규칙)
-#   - 이동은 모두 가감속 프로파일로 합니다. 가감속 시간은 Ex 함수 옵션으로
-#     이동 명령마다 보내고, 드라이브 파라미터(#3, #4, #8)는 바꾸지 않습니다.
-#   - 코드가 세울 때는 FAS_MoveStop(감속 정지)을 씁니다. FAS_EmergencyStop 은
-#     감속 정지가 STOP_TIMEOUT 안에 확인되지 않을 때만 쓰는 마지막 수단입니다.
-#   - 여러 축은 stop_all 로 세웁니다: 모든 축에 FAS_MoveStop 을 먼저 보내고(확인을 기다리지 않음) 그다음 함께 확인합니다.
-#     정지 처리 중에는 Ctrl+C 가 처리를 끊지 못합니다 (hold_ctrl_c). 그래서 Ctrl+C 를 여러 번 눌러도 모든 축에 정지가 갑니다.
-#   - 리미트에 닿았을 때의 정지는 드라이브 #12 를 따릅니다 (현재 0 = E-Stop).
-#     그래서 리미트에 닿을 수 있는 이동은 호출하는 쪽에서 저속(3 mm/s 이하)으로 정해야 합니다.
-#   - 드라이브 파라미터는 원점 검색용 #14~#18 (set_origin_params)과 y 의 회전 방향 #25 (motion_dir_ok)만 RAM 에 씁니다.
-#     ROM 은 바꾸지 않으므로 전원을 껐다 켜면 ROM 값으로 돌아갑니다. 나머지 파라미터는 읽기만 합니다.
-#   - 위치 단위는 pulse 이고 2000 pulse = 1 mm 입니다 (#0 = 8 -> 10000 pulse/rev, 볼스크류 리드 5 mm).
-#     check_resolution() 이 False 면 mm 환산이 틀리므로 이동하지 마세요.
-#
-# [라이브러리] 저장소 맨 위 00_Common\fastech\ 의 FASTECH 파이썬 래퍼와 DLL 을 씁니다 (FSM 과 함께 씀).
-#####################################################################
+# 00_motion_common_pnf.py : PNF 3축 스캐너(FASTECH Ezi-SERVO2 Plus-E)의 공용 제원과 기본 동작 함수
+# 연결, 상태 읽기, 서보 ON, 이동(run_group), 감속 정지(stop_all), 원점 검색(origin_search), 범위 찾기(find_limits)를 둔다.
+# 단독으로 실행하지 않는다. PNF 코드가 import_module("00_motion_common_pnf") 로 불러 쓴다. 설명은 01_PNF\README.txt 에 있다.
 
 import sys
 import os
@@ -68,7 +38,7 @@ STROKE_PULSE_REF = {            # 리미트 사이 행정 제원 (pulse). 01 로
     "x": 963845,                #   = 481.9 mm
     "y": 975121,                #   = 487.6 mm
     "z": 593939,                #   = 297.0 mm
-}                               # 02·99 의 격자·-LIMIT 탐색 상한, 01 의 고속 구간 길이에 씀
+}                               # 스캔 격자 크기, 범위 찾기의 고속 구간 길이와 탐색 상한에 씀
 EXPECTED_RESOLUTION = 8         # #0 이 이 값이 아니면 이동하지 않음
 EXPECTED_MOTIONDIR = {          # 드라이브 #25 회전 방향 기준값. 다르면 이동 거부 (y 는 RAM 에 써서 맞춤)
     "x": 0,                     # (값이 바뀌면 CW/CCW 가 뒤집혀 "z 의 CCW = AUT 에서 멀어짐" 이 깨짐)
@@ -80,6 +50,12 @@ MOTIONDIR_RAM_AXES = ("y",)     # #25 가 기준값과 다를 때 motion_dir_ok 
 CW = 1                          # FAS_MoveVelocity(Ex) 방향값
 CCW = 0                         # (원점 방향 파라미터 ORGDIR 은 CW=0 이라 반대이니 주의)
 ORGDIR = {CW: 0, CCW: 1}        # 위 방향값 -> 원점 방향 파라미터 #18 값
+
+# 원점 검색 (origin_search). 속도는 리미트에 닿을 수 있어 3 mm/s 이하 (CLAUDE.md)
+ORG_DIR = {"x": CCW, "y": CW, "z": CCW}     # 검색 방향 = 원점 센서가 가까운 끝 쪽 (z 의 CCW = AUT 에서 멀어지는 쪽)
+ORG_MM_S, ORG_SEARCH_MM_S, ORG_ACCDEC_MS = 3.0, 0.5, 50     # #14 속도, #15 찾기 속도, #16 가감속
+ORG_BACKOFF_MM = 25.0           # 리미트 위에 있거나 원점 검색이 리미트에서 멈춘 축이 물러나는 거리 (원점 센서 구간 약 5~21 mm 바깥까지)
+ORG_BACK_MM = 30.0              # 원점 검색이 검색 반대쪽으로 갈 수 있는 거리 상한 (원점 센서 구간 폭 약 15 mm)
 
 POLL_S = 0.01                   # 상태 확인 주기 (초)
 START_GRACE_S = 0.5             # 이동 명령 후 MOTIONING 이 켜지기를 기다리는 시간 (초)
@@ -118,6 +94,7 @@ REASON_TEXT = {
     "org_fail": "원점 검색이 끝났지만 원점 완료(ORIGINRETOK)가 켜지지 않음 (움직이지 않았거나 센서 이상)",
     "org_back": "원점 검색이 검색 반대쪽으로 상한보다 멀리 가서 감속 정지 (리미트에서 되돌아 센서를 못 찾음)",
     "estop": "감속 정지가 듣지 않아 비상 정지함",
+    "group_estop": "세우는 중 감속 정지가 확인되지 않아 비상 정지까지 감",
     "no_stop": "정지가 확인되지 않음 (감속 정지·비상 정지 뒤에도 움직임)",
 }
 
@@ -207,8 +184,9 @@ def origin_params(direction: int, speed_mm_s: float, search_mm_s: float, accdec_
 
 def set_origin_params(nBdID: int, want: dict) -> bool:
     """want(origin_params) 를 RAM 에만 쓰고 다시 읽어 확인한다 (ROM 저장 없음).
-    #19 오프셋·#21 원점 센서 논리는 쓰지 않고 0 (공장 기본값)인지만 본다."""
-    for no in (SERVO2_ORGOFFSET, SERVO2_ORGSENSORLOGIC):
+    #19 오프셋·#20 원점 위치 값·#21 원점 센서 논리는 쓰지 않고 0 (공장 기본값)인지만 본다
+    (#20 이 0 이 아니면 원점 센서 자리가 위치 0 이 아니어서, 0 을 기준으로 돌아가는 이동이 엉뚱한 곳으로 간다)."""
+    for no in (SERVO2_ORGOFFSET, SERVO2_ORGPOSITIONSET, SERVO2_ORGSENSORLOGIC):
         v = read_param(nBdID, no)
         if v != 0:
             print(f"[실패] 원점 검색 파라미터 #{no} 가 {v} 입니다 (0 이어야 함). GUI 에서 확인하세요")
@@ -407,9 +385,10 @@ def stop_all(axes: dict, quiet: bool = False, reraise: bool = True) -> bool:
                     sent[n] = call(lambda bd=bd: FAS_MoveStop(bd) == FMM_OK, False)
                 if stopped(bd):
                     del waiting[n]
-        for n, bd in waiting.items():
-            print(f"  [경고] {tag(n)}감속 정지가 확인되지 않음 -> FAS_EmergencyStop 호출 (마지막 수단)")
+        for bd in waiting.values():
             call(lambda bd=bd: FAS_EmergencyStop(bd))
+        for n in waiting:
+            print(f"  [경고] {tag(n)}감속 정지가 확인되지 않음 -> FAS_EmergencyStop 호출 (마지막 수단)")
         left, start = dict(waiting), _now()
         while left and _now() - start < STOP_TIMEOUT:
             call(lambda: time.sleep(POLL_S))
@@ -586,8 +565,8 @@ def _step_axis(axis: str, x: dict, now: float):
         if not moving:
             x.update(phase="done", end=s)
         elif now - x["t_stop"] > STOP_TIMEOUT:   # 재전송이 계속 실패해도 여기로 온다
-            print(f"  [경고] {axis}: 감속 정지가 확인되지 않음 -> FAS_EmergencyStop (마지막 수단)")
             FAS_EmergencyStop(bd)
+            print(f"  [경고] {axis}: 감속 정지가 확인되지 않음 -> FAS_EmergencyStop (마지막 수단)")
             if not wait_stopped(bd):
                 print(f"  [경고] {axis}: 정지가 확인되지 않습니다 -> 하드웨어 E-STOP 을 누르세요!")
             end = read_all(bd)
@@ -627,6 +606,7 @@ def run_group(title: str, specs: dict, quiet: bool = False) -> dict:
     specs = {축 이름: vel_spec/abs_spec/org_spec}. 한 축이라도 이상이면 즉시 그 축들을 모두 감속 정지(stop_all)하고
     MotionAbort. 정상이면 축별 결과 dict {sp, s0, end, reason, hit, trip, edges, ...}.
     quiet=True 면 정상일 때는 출력하지 않는다 (스캔처럼 이동이 많을 때). 이상이 생기면 출력한다.
+    이상이 생기면 정지 명령을 먼저 보내고 출력은 그 뒤에 한다 (화면 출력이 막혀도 정지가 늦지 않게).
     Ctrl+C(KeyboardInterrupt)는 잡지 않는다 (부르는 쪽이 세 축을 세운다). 이상 처리로 세우는 중에 눌린 Ctrl+C 는
     정지가 끝난 뒤 MotionAbort 대신 KeyboardInterrupt 로 나간다."""
     if not quiet:
@@ -658,10 +638,12 @@ def run_group(title: str, specs: dict, quiet: bool = False) -> dict:
                                             motion_option(sp["accel"], sp["decel"]))
             name = "FAS_MoveSingleAxisAbsPosEx"
         if rc != FMM_OK:
-            if quiet:
-                print(f"\n=== {title} ===")
-            print(f"  [실패] {a}: {name} 호출 실패 -> 감속 정지 (명령이 닿고 응답만 실패했을 수 있음)")
-            stop_all(group)
+            try:
+                stop_all(group)
+            finally:                         # 정지 중 Ctrl+C 를 또 눌러 KeyboardInterrupt 로 나가도 이유는 남긴다
+                if quiet:
+                    print(f"\n=== {title} ===")
+                print(f"  [실패] {a}: {name} 호출 실패 -> 정지 명령을 보냄 (명령이 닿고 응답만 실패했을 수 있음)")
             raise MotionAbort(f"{title}: {a} 이동 명령 실패", st, [a])
 
     while True:
@@ -673,13 +655,20 @@ def run_group(title: str, specs: dict, quiet: bool = False) -> dict:
         bad = [a for a, x in st.items() if x["reason"] is not None and x["phase"] in ("stopping", "done")
                and not _is_ok(x)]
         if bad:
-            if quiet:
-                print(f"\n=== {title} ===")
-            for a in bad:
-                if st[a]["reason"] == "comm":
-                    print(f"  [실패] {a}: 이동 중 상태 읽기 실패")
-            print(f"  [이상] {', '.join(bad)} -> {', '.join(group)} 감속 정지")
-            stop_all(group)
+            try:
+                slow_ok = stop_all(group)
+            finally:
+                if quiet:
+                    print(f"\n=== {title} ===")
+                for a in bad:
+                    if st[a]["reason"] == "comm":
+                        print(f"  [실패] {a}: 이동 중 상태 읽기 실패")
+                print(f"  [이상] {', '.join(bad)} -> {', '.join(group)} 에 정지 명령을 보냄")
+            if not slow_ok:                  # 비상 정지까지 갔으면 원점 검색을 다시 하지 않도록 (org_limit 만이면 다시 찾음) 이상 축에 넣는다
+                hit = [a for a, x in st.items() if x["reason"] is None] or [a for a in bad if st[a]["reason"] == "org_limit"]
+                for a in hit:
+                    st[a]["reason"] = "group_estop"
+                bad += [a for a in hit if a not in bad]
             for a, x in st.items():
                 if x["end"] is None:
                     x["end"] = read_all(BOARD_ID[a])
@@ -723,3 +712,59 @@ def back_off_limits(axes, dist_mm: float, mm_s: float, accdec_ms: int) -> list:
             if r[a]["end"]["st"] & LIMIT_MASK:
                 raise MotionAbort(f"{a}: {dist_mm:g} mm 옮겼는데도 리미트가 켜져 있습니다")
     return list(specs)
+
+
+# ------------------------- 원점 검색·범위 찾기 (한 축·여러 축) -------------------------
+def near_end(axis: str):
+    """원점 센서가 가까운 끝: (방향, 리미트 비트, 위치 카운터 부호)."""
+    d = ORG_DIR[axis]
+    return (d, S.FFLAG_HWPOSILMT, 1) if d == CW else (d, S.FFLAG_HWNEGALMT, -1)
+
+
+def origin_search(axes, slow_mm_s: float, extra_mm: float, accdec_ms: int):
+    """axes 를 동시에 원점 검색한다 (드라이브 Method 0, #14~#18 은 RAM 에만 씀). 끝나면 원점 센서 자리가 위치 0 이다.
+    리미트 위에 있거나 검색 방향 리미트에서 멈춘 축은 ORG_BACKOFF_MM 물러나고, 원점을 못 찾은 축만 다시 찾는다
+    (리미트에서 멈춰 다시 찾는 것은 축마다 한 번). slow_mm_s = 물러나는 속도, extra_mm = 검색 상한 여유. 이상이면 MotionAbort."""
+    for a in axes:
+        if not set_origin_params(BOARD_ID[a], origin_params(ORG_DIR[a], ORG_MM_S, ORG_SEARCH_MM_S, ORG_ACCDEC_MS)):
+            raise MotionAbort(f"{a} 원점 검색 파라미터 쓰기 실패")
+    todo, retried = list(axes), set()
+    back_off_limits(todo, ORG_BACKOFF_MM, slow_mm_s, accdec_ms)
+    while todo:
+        specs = {a: org_spec(ORG_DIR[a], ORG_MM_S, STROKE_PULSE_REF[a] + mm_to_pulse(extra_mm), mm_to_pulse(ORG_BACK_MM))
+                 for a in todo}
+        try:
+            run_group(f"{'·'.join(todo)}: 원점 검색 {ORG_MM_S:g} mm/s" + (" (다시)" if retried else ""), specs)
+            return
+        except MotionAbort as ex:
+            if not ex.bad or any(ex.results[a]["reason"] != "org_limit" or a in retried for a in ex.bad):
+                raise
+            print(f"  {', '.join(ex.bad)}: 원점 센서와 리미트 사이에서 시작함 -> {ORG_BACKOFF_MM:g} mm 물러나 다시 찾음")
+            todo = [a for a in todo if ex.results[a]["reason"] != "origin"]
+            retried.update(ex.bad)
+            back_off_limits(todo, ORG_BACKOFF_MM, slow_mm_s, accdec_ms)      # 리미트에서 멈춘 축은 모두
+
+
+def find_limits(axes, slow_mm_s: float, fast_mm_s: float, zone_mm: float, extra_mm: float, accdec_ms: int,
+                fast_accel_ms: int, fast_decel_ms: int) -> dict:
+    """axes 를 동시에 양쪽 리미트까지 보낸다 (원점 검색 뒤에 부름): 원점 센서가 가까운 리미트까지 저속
+    -> 행정 제원 - zone_mm 만큼 반대쪽으로 고속 위치 이동 -> 반대쪽 리미트까지 저속. 이상이면 MotionAbort.
+    저속 탐색 상한: 가까운 쪽 행정 제원 + extra_mm, 반대쪽 zone_mm + extra_mm. {축: (가까운 리미트, 고속, 반대쪽 리미트)} 의 run_group 결과."""
+    zone, extra = mm_to_pulse(zone_mm), mm_to_pulse(extra_mm)
+    names = "·".join(axes)
+    ends = {a: near_end(a) for a in axes}
+    near = run_group(f"{names}: {slow_mm_s:g} mm/s 로 원점 센서가 가까운 리미트까지",
+                     {a: vel_spec(d, slow_mm_s, lim, STROKE_PULSE_REF[a] + extra, accdec_ms)
+                      for a, (d, lim, _sign) in ends.items()})
+    for a, (d, _lim, sign) in ends.items():         # 다음 고속 이동의 방향은 위치 카운터로 정해진다
+        moved = near[a]["end"]["act"] - near[a]["s0"]["act"]
+        if abs(moved) >= mm_to_pulse(SIGN_MIN_MM) and moved * sign < 0:
+            raise MotionAbort(f"{a}: {dir_name(d)} 로 갔는데 위치 카운터가 {moved:+d} pulse 바뀌었습니다. 방향 설정을 확인하세요", near, [a])
+    start = {a: near[a]["end"]["act"] for a in axes}
+    fast = run_group(f"{names}: {fast_mm_s:g} mm/s 로 반대쪽 리미트 {zone_mm:g} mm 앞까지 (행정 제원 기준)",
+                     {a: abs_spec(start[a], start[a] - ends[a][2] * (STROKE_PULSE_REF[a] - zone), fast_mm_s,
+                                  fast_accel_ms, fast_decel_ms) for a in axes})
+    far = run_group(f"{names}: {slow_mm_s:g} mm/s 로 반대쪽 리미트까지",
+                    {a: vel_spec(CCW if d == CW else CW, slow_mm_s, LIMIT_MASK & ~lim, zone + extra, accdec_ms)
+                     for a, (d, lim, _sign) in ends.items()})
+    return {a: (near[a], fast[a], far[a]) for a in axes}

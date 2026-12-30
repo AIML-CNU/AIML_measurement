@@ -1,22 +1,7 @@
 # -*- coding: utf-8 -*-
-"""fake_drive.py : FASTECH Ezi-SERVO2 Plus-E 세 축 가짜 드라이브 (하드웨어 없이 모터 코드 시험).
+# fake_drive.py : FASTECH Ezi-SERVO2 Plus-E 세 축을 흉내 내는 가짜 드라이브. 하드웨어 없이 모터 코드를 시험한다.
+# install() 이 진짜 FAS_* 를 모두 막은 뒤 흉내 내는 함수만 넣고, 시간은 가상 시계로 흐른다. 쓰는 법은 install() 설명에 있다.
 
-사용:
-    mc = importlib.import_module("00_motion_common_pnf")
-    sim = fake_drive.install(mc, extra_modules=(...), start_mm={"z": 60}, faults=[...])
-    scan = importlib.import_module("02_xy_scan")   # 반드시 install 뒤에
-    sim.attach(scan)                               # FAS_* 막기 + 가상 시계
-    with fake_drive.answer_input("y", sim.prompts):
-        scan.session()
-
-install() 은 먼저 00_motion_common_pnf 과 sys.modules 의 모든 모듈에서 이름이 FAS_ 로 시작하는 것(과
-EziMOTIONPlusE_dll)을 RuntimeError("real FAS call blocked: <name>") 를 내는 stub 으로 바꾼 뒤,
-흉내 내는 함수만 가짜로 다시 넣는다. 흉내 내지 않은 FAS 함수(예: FAS_SaveAllParameters)는 DLL 에
-닿지 않고 바로 실패한다. 파라미터 쓰기(FAS_SetParameter)는 RAM 만 바꾸고, FAS_MoveOriginSingleAxis 는
-method 0 원점 복귀를, Sim.power_cycle() 은 드라이브 전원 껐다 켜기를 흉내 낸다.
-
-시간은 가상 시계다 (time.sleep 은 기다리지 않고 시계만 진행). 축 위치는 가상 시각의 함수다.
-"""
 import builtins
 import contextlib
 import heapq
@@ -509,7 +494,7 @@ class Sim:
         start = {"x": 240.0, "y": 245.0, "z": 25.0}     # CCW 끝에서 mm. x·y 가운데 근처, z 는 02 의 대기 위치
         start.update(start_mm or {})
         params = params or {}
-        if origin_ok is None or isinstance(origin_ok, bool):
+        if origin_ok is None or isinstance(origin_ok, bool):      # None = 전원을 켠 직후처럼 세 축 모두 원점 미완료
             origin_ok = {a: origin_ok for a in mc.BOARD_ID}
         self.axes = {}
         shift = dict(shift_pulse or {})
@@ -524,9 +509,7 @@ class Sim:
                  25: 0, 26: 0, 27: 50, 28: 5000, 29: 200, 30: 10,   # #25: 실제 드라이브처럼 세 축 모두 0 (y 기준값은 1)
                  31: 0, 32: 5}
             p.update(params.get(name, {}))
-            ok = origin_ok.get(name)
-            if ok is None:
-                ok = entry.get("coordinate_frame") == "origin"
+            ok = bool(origin_ok.get(name))
             sp = int(entry["ccw_end_pulse"]) + int(round(start[name] * self.ppm))
             self.axes[name] = _Axis(self, name, bd, entry, sp, p, ok, name in wrong_dir)
         self._ax_list = list(self.axes.values())
@@ -1222,11 +1205,19 @@ class Sim:
 
 # ------------------------------------------------------------------ 설치
 def install(mc, extra_modules=(), start_mm=None, faults=None, **kw) -> Sim:
-    """진짜 FAS_* 를 모두 막은 다음 가짜 드라이브를 mc 에 넣는다.
+    """진짜 FAS_* 를 모두 막은 다음 가짜 드라이브를 mc 에 넣는다. 제어 코드는 반드시 install 뒤에 불러온다:
+
+        mc = importlib.import_module("00_motion_common_pnf")
+        sim = fake_drive.install(mc, start_mm={"z": 60}, faults=[...])
+        scan = importlib.import_module("02_raster_step_scan")
+        sim.attach(scan)                               # FAS_* 막기 + 가상 시계
+        with fake_drive.answer_input("y", sim.prompts):
+            scan.session()
 
     1) mc 의 FAS_* 전부와 EziMOTIONPlusE_dll 을 stub 으로 (그다음 sys.modules 의 다른 모듈도).
     2) Sim 을 만들고 mc 에 흉내 내는 FAS 함수를 넣는다
-       (연결·상태·서보·정지·위치/속도 이동·원점 복귀(method 0)·파라미터 읽기/RAM 쓰기. FAS_SaveAllParameters 는 stub 유지).
+       (연결·상태·서보·정지·위치/속도 이동·원점 복귀(method 0)·파라미터 읽기/RAM 쓰기. 나머지(예: FAS_SaveAllParameters)는
+       stub 이라 DLL 에 닿지 않고 바로 RuntimeError).
     3) mc 와 extra_modules 의 time 을 가상 시계로.
     4) mc·extra_modules 에 가짜/stub 이 아닌 FAS_* 가 남았으면 RuntimeError.
     kw: limits_file, seed, follow_err, lag_s, call_latency_s, inpos_delay_s, servo_on_delay_s, stop_decel_ms,

@@ -1,52 +1,8 @@
 # -*- coding: utf-8 -*-
-#####################################################################
-# 02_xy_scan.py : z 고정 xy 정사각형 격자 스캔
-#
-# 범위: 좌표는 드라이브 원점 검색으로 잡은 위치 카운터(pulse)이고, 각 축의 -LIMIT 정지 위치가 좌표 0 이다.
-#       잰 범위는 RANGE_FILE(scan_range.json)에 남긴다. 실행할 때 아래가 모두 맞으면 그 기록을 그대로 쓴다
-#       (y 입력 전에 보고, y 입력 뒤 움직이기 전에 한 번 더 본다).
-#         - 세 축 모두 원점 완료(ORIGINRETOK)가 켜져 있다 (드라이브 전원을 껐다 켜면 꺼진다).
-#         - 세 축 RAM 원점 검색 파라미터 #14~#18 이 이 파일의 값과 같다 (다른 설정으로 원점 검색을 했으면 다름).
-#         - 세 축 #25 회전 방향이 기준값이다.
-#         - 기록이 있고, 지금 위치가 기록 범위 안이다 (RANGE_TOL_MM).
-#         - FORCE_RANGE 가 False 다 (GUI 로 원점 검색을 했거나 #25 를 바꿨으면 True 로 한 번 실행).
-#       하나라도 아니면 범위 탐색을 한다 (기록을 먼저 지움, 도중에 멈추면 다음에 처음부터):
-#         1. z: 원점 검색 (CCW = AUT 에서 먼 쪽) -> SLOW 로 -LIMIT -> Z_SAFE_MM.
-#         2. x·y 동시: 원점 검색 (x CCW, y CW. 원점 센서가 가까운 끝 쪽)
-#            -> SLOW 로 가까운 리미트 (x -LIMIT, y +LIMIT)
-#            -> FAST 위치 이동으로 반대쪽 리미트 SLOW_ZONE_MM 앞까지 (거리 = 행정 제원 - SLOW_ZONE_MM)
-#            -> SLOW 로 반대쪽 리미트 (x +LIMIT, y -LIMIT). 잰 행정은 화면에 제원과 함께 나온다.
-#         원점 검색은 드라이브 기능(Method 0, 원점 센서)이고 파라미터 #14~#18 은 실행마다 RAM 에만 쓴다
-#         (#19 오프셋·#21 센서 논리는 0 인지 확인만). 리미트 위에서 시작한 축은 먼저 BACKOFF_MM 벗어난다.
-#         원점 검색이 검색 방향 리미트에서 멈춘 축(원점 센서와 리미트 사이에서 시작)은 BACKOFF_MM 물러나
-#         못 찾은 축만 한 번 더 찾는다 (축마다 한 번). 검색 반대쪽으로 ORG_BACK_MM 넘게 가면 감속 정지하고 중단한다.
-# 격자: 크기는 00_motion_common_pnf.STROKE_PULSE_REF(행정 제원)로 정하고(실행마다 같은 점 수), 중심은 이번 범위의 중점이다.
-#       STEP_MM 간격으로 놓을 수 있는 가장 큰 정사각형 (양 끝 리미트에서 MARGIN_MM 안쪽).
-#       잰 행정이 제원보다 짧아 격자가 리미트 MARGIN_MM 안쪽에 들지 않으면 스캔 전에 중단한다.
-# 순서: 사전 확인 -> 범위 기록 확인 -> VNA 연결·측정 설정 읽기(USE_VNA) -> y 입력 -> 범위 기록 다시 확인
-#       -> y 축 #25 회전 방향이 기준값과 다르면 RAM 에만 기준값을 씀 (전원을 켜면 ROM 값 0 이라 매번 씀) -> 서보 ON
-#       -> 범위 (기록 사용이면 z 를 Z_SAFE_MM 으로, 아니면 범위 탐색) -> x·y 동시에 첫 점 -> z 를 Z_POS_MM
-#       -> 점마다 [이동 -> SETTLE_S 대기 -> 위치 확인 -> 측정(measure_at_point) -> 기록]
-#       -> 끝나면 z 를 먼저 Z_SAFE_MM 으로 물린 뒤 x·y 를 동시에 PARK_MM 으로.
-#       경로는 왼쪽 아래 점에서 x 방향으로 한 줄씩 지그재그(ㄹ). 점 사이는 한 번에 한 축만 움직인다.
-#       z 는 x·y 와 같이 움직이지 않고, x·y 가 스캔 밖에서 움직일 때는 Z_SAFE_MM 에 있다.
-# 측정: measure_at_point() 가 VNA 스윕 1 회를 하고 끝날 때까지 기다린다. 모터가 멈추고 위치 확인이
-#       끝난 뒤에만 스윕하고, 스윕이 끝나야 다음 이동을 한다.
-# VNA: 아래 vna = import_module("00_zna_common") 의 모듈이 맡는다 (지금은 R&S ZNA, 설정은 00_zna_common.py 맨 위).
-#       이 파일은 그 모듈의 NAME, VnaError, check_settings(), Vna().open()/sweep()/close(), print_info() 만 쓴다.
-#       다른 VNA 를 쓰려면 같은 이름을 갖춘 모듈을 만들고 그 한 줄의 모듈 이름만 바꾼다.
-# 좌표: 각 축 CCW 끝(-LIMIT 정지 위치)에서 잰 mm. x 0 = 왼쪽, y 0 = 아래, z 0 = AUT 에서 가장 먼 끝(클수록 AUT 쪽).
-#       기록의 x_mm·y_mm 는 격자 중심 기준 mm 다.
-# 정지: Ctrl+C·리미트·알람·위치 오차·통신 실패·VNA 오류 -> 세 축 감속 정지(FAS_MoveStop) 후 그 자리에 둔다.
-#       리미트에서는 드라이브 #12 대로 E-Stop 으로 멈춘다 (그래서 리미트에 닿을 수 있는 이동은 3 mm/s 이하).
-#       스윕 중에는 모터가 멈춰 있다. 그때의 Ctrl+C 가 언제 먹는지는 VNA 모듈 맨 위에 적혀 있다.
-#       VS Code 정지 버튼 대신 Ctrl+C 를 쓴다. 상태 읽기가 잠깐(COMM_RETRY_S) 실패한 것은 다시 읽고 계속한다.
-# 이어 하기: 중단될 때 출력된 기록 이름을 RESUME_FILE 에 넣고 다시 실행하면, 끝낸 점 다음부터 같은 파일에 이어 저장한다.
-#       끝낸 점은 기록 파일에서 찾는다 (csv 에 있고 측정 데이터가 비어 있지 않은 점). 격자·z·VNA 측정 설정이
-#       앞 기록과 다르거나 이미 끝난 스캔이면 움직이기 전에 거부한다. 격자 중심이 POS_TOL_MM 넘게 달라졌으면 첫 점으로 가기 전에 중단한다.
-# 기록: scan_logs\scan_날짜_시각.csv (점마다 한 줄) + 같은 이름 .json (설정·격자·범위·VNA 설정·결과, 실행마다의 내용은 runs)
-#       + USE_VNA 이면 _sdata.npy (복소 S, [점 번호 k, S-파라미터, 주파수]) 와 _freq_hz.npy (주파수)
-#####################################################################
+# 02_raster_step_scan.py : z 를 고정하고 xy 정사각형 격자를 ㄹ 모양(raster)으로 돌며 점마다 멈춰서(step) VNA 로 S-파라미터를 재는 스캔 코드
+# 범위 탐색(원점 검색·리미트 탐색) -> 첫 점 -> 점마다 [이동 -> 정지 -> 위치 확인 -> VNA 스윕 -> 저장] -> 원점 센서 자리 근처에서 대기.
+# 결과는 scan_logs 폴더에 저장한다. 중단된 스캔은 RESUME_FILE 로 이어 할 수 있다. 자세한 설명은 README.txt 에 있다.
+# 실행: ..\.venv\Scripts\python.exe 02_raster_step_scan.py (모터가 움직임). 멈출 때는 Ctrl+C.
 
 import sys
 import os
@@ -75,14 +31,14 @@ STEP_MM = 3.7               # 격자 간격 (x·y 같음). Ka-band 40 GHz 의 λ
 MARGIN_MM = 10.0            # 리미트에서 띄우는 최소 거리 (mm)
 
 Z_POS_MM = 50.0             # 스캔할 때 z 위치 (사용자 지정 값, 클수록 AUT 에 가까움)
-Z_SAFE_MM = 25.0            # x·y 가 스캔 밖에서 움직일 때와 끝난 뒤의 z 위치 (z 원점 센서 구간 약 6~20 mm 의 바깥)
-PARK_MM = {"x": 25.0, "y": 10.0}    # 끝나면 x·y 를 둘 위치. x 는 원점 센서 구간(약 5~20 mm) 바깥, y 는 아래쪽
+Z_SAFE_MM = 25.0            # x·y 가 스캔 밖에서 움직일 때의 z 위치 (z 원점 센서 구간 약 6~20 mm 의 바깥)
+PARK_MM = 3.0               # 끝난 뒤 세 축이 원점 센서 자리(위치 0)에서 축 가운데 쪽으로 이만큼 나와 대기.
+                            # 센서 자리에 딱 맞춰 세우면 다음 원점 검색이 실패할 수 있어 조금 비켜 둔다
 
 STEP_SPEED_MM_S = 5.0       # 점 사이 이동 속도
 SETTLE_S = 0.5              # 점에 멈춘 뒤 측정까지 기다리는 시간 (초)
 POS_TOL_MM = 0.05           # 측정 직전 위치 오차 허용값. 넘으면 중단
 
-FORCE_RANGE = False         # True = 범위 기록이 맞아도 범위 탐색을 다시 함 (GUI 로 원점 검색을 했을 때 등)
 USE_VNA = True              # True = 점마다 VNA 측정 (주소·채널은 VNA 모듈 맨 위). 모든 S-파라미터를 저장. False = 이동만
 DRY_RUN = False             # True = 연결·이동 없이 격자와 예상 시간만 출력
 RESUME_FILE = ""            # "" = 새 스캔. 중단된 스캔을 이어 하려면 그 기록 이름 (예: "scan_20270105_093000")
@@ -97,15 +53,14 @@ ORG_MM_S, ORG_SEARCH_MM_S, ORG_ACCDEC_MS = 3.0, 0.5, 50    # 원점 검색 (#14,
 ORG_DIR = {"x": mc.CCW, "y": mc.CW, "z": mc.CCW}           # 원점 검색 방향 (#18) = 원점 센서가 가까운 끝 쪽
 FAST_MM_S, FAST_ACCDEC_MS = 20.0, 300       # 범위 탐색 고속 구간 (위치 이동이라 목표 앞에서 감속)
 SLOW_ZONE_MM = 20.0                         # 고속 구간이 반대쪽 리미트 앞에 남기는 거리 (행정 제원 기준, 20 이상)
-SEARCH_EXTRA_MM = 10.0                      # 리미트 탐색 상한 = 남은 거리 + 이 값. 넘으면 감속 정지 (센서 고장 대비)
+SEARCH_EXTRA_MM = 10.0                      # 탐색 상한 여유: 원점 검색·가까운 리미트는 행정 제원 + 이 값,
+                                            # 반대쪽 리미트는 SLOW_ZONE_MM + 이 값. 넘으면 감속 정지 (센서 고장 대비)
 BACKOFF_MM = 25.0                           # 원점 검색 전 리미트 위에 있거나 원점 검색이 리미트에서 멈춘 축이
                                             # 물러나는 거리 (원점 센서 구간 약 5~21 mm 바깥까지)
 ORG_BACK_MM = 30.0                          # 원점 검색이 검색 반대쪽으로 갈 수 있는 거리 상한 (원점 센서 구간 폭 약 15 mm)
-RANGE_TOL_MM = 1.0                          # 지금 위치가 범위 기록 밖으로 이만큼 넘으면 기록을 쓰지 않음
 MAX_SLOW_MM_S = 3.0                         # 리미트에 닿을 수 있는 이동의 속도 상한
 LAMBDA_HALF_MM = 3.747                      # 40 GHz λ/2. 간격이 이보다 크면 경고
 AXES = ("x", "y", "z")
-RANGE_FILE = os.path.join(HERE, "scan_range.json")
 LOG_DIR = os.path.join(HERE, "scan_logs")
 DISK_RESERVE_BYTES = 1_000_000_000   # 측정 데이터 파일 말고도 남겨 둘 디스크 공간 (1 GB)
 RESUME_KEYS = ("STEP_MM", "MARGIN_MM", "Z_POS_MM", "USE_VNA")      # 이어 할 때 앞 기록과 같아야 하는 설정
@@ -140,7 +95,7 @@ def check_settings() -> list:
                             ("SLOW_MM_S", SLOW_MM_S, 0.1, MAX_SLOW_MM_S), ("ORG_MM_S", ORG_MM_S, 0.1, MAX_SLOW_MM_S),
                             ("SLOW_ZONE_MM", SLOW_ZONE_MM, 20, 100), ("SETTLE_S", SETTLE_S, 0, 10),
                             ("POS_TOL_MM", POS_TOL_MM, 0.001, 0.5),
-                            *((f"PARK_MM['{a}']", PARK_MM[a], MARGIN_MM, 50) for a in ("x", "y"))):
+                            ("PARK_MM", PARK_MM, 1, 10)):
         if not lo <= v <= hi:
             e.append(f"{name} 는 {lo:g} ~ {hi:g}")
     if not isinstance(RESUME_FILE, str):
@@ -192,7 +147,7 @@ def print_summary(plan: dict, start_k: int):
     print(f"격자: {n} x {n} = {n * n} 점, 간격 {mm(mm2p(STEP_MM))} mm, 한 변 {mm(plan['side'])} mm, "
           f"중심 = 리미트 사이 중점 (제원으로 x {mm(c['x'])}, y {mm(c['y'])} mm)")
     print(f"z: x·y 가 스캔 밖에서 움직일 때 {Z_SAFE_MM:g} mm, 스캔 {Z_POS_MM:g} mm. "
-          f"끝나면 z {Z_SAFE_MM:g}, x {PARK_MM['x']:g}, y {PARK_MM['y']:g} mm 에 대기 (CCW 끝에서)")
+          f"끝나면 원점 센서 자리에서 {PARK_MM:g} mm 안쪽에 대기 (z 먼저, 그다음 x·y)")
     meas = f"{vna.NAME} 스윕" if USE_VNA else "측정 없음 (USE_VNA = False)"
     print(f"점마다: 이동 {STEP_SPEED_MM_S:g} mm/s -> {SETTLE_S:g} 초 대기 -> 위치 확인(±{POS_TOL_MM:g} mm) -> {meas}")
     left = len(plan["path"]) - start_k
@@ -221,44 +176,13 @@ def precheck(a: str) -> bool:
     if problem:
         print(f"[중단] {a}: {problem}")
         return False
-    print(f"  {a}: 확인 완료 (지금 {s['act']:+d} pulse, 켜진 리미트: {mc.limit_text(st)}, "
-          f"원점 완료 {'켜짐' if st & S.FFLAG_ORIGINRETOK else '꺼짐'})")
+    print(f"  {a}: 확인 완료 (지금 {s['act']:+d} pulse, 켜진 리미트: {mc.limit_text(st)})")
     return True
 
 
 def org_params(a: str) -> dict:
     """a 축 원점 검색 파라미터 {번호: 값} (#14~#18)."""
     return mc.origin_params(ORG_DIR[a], ORG_MM_S, ORG_SEARCH_MM_S, ORG_ACCDEC_MS)
-
-
-def load_range():
-    """범위 기록을 쓸 수 있으면 (frames, 측정 시각), 아니면 (None, 이유). frames = {축: {ccw, stroke}} (pulse)."""
-    if FORCE_RANGE:
-        return None, "FORCE_RANGE = True"
-    try:
-        with open(RANGE_FILE, encoding="utf-8") as f:
-            rec = json.load(f)
-        frames = {a: {"ccw": int(rec["minus_pulse"][a]), "stroke": int(rec["stroke_pulse"][a])} for a in AXES}
-    except FileNotFoundError:
-        return None, "범위 기록 없음"
-    except (OSError, ValueError, KeyError, TypeError) as ex:
-        return None, f"범위 기록을 읽지 못함 ({ex!r})"
-    tol = mm2p(RANGE_TOL_MM)
-    for a in AXES:
-        s = mc.read_all_retry(BOARD_ID[a])
-        if s is None:
-            return None, f"{a} 상태 읽기 실패"
-        if not s["st"] & S.FFLAG_ORIGINRETOK:
-            return None, f"{a} 원점 완료가 꺼져 있음 (드라이브 전원을 껐다 켰음)"
-        if mc.read_param(BOARD_ID[a], mc.SERVO2_MOTIONDIR) != mc.EXPECTED_MOTIONDIR[a]:
-            return None, f"{a} #25 회전 방향이 기준값과 다름 (범위를 잰 좌표와 맞지 않음)"
-        for no, v in org_params(a).items():
-            if mc.read_param(BOARD_ID[a], no) != v:
-                return None, f"{a} RAM 원점 검색 파라미터 #{no} 가 02 값({v})과 다름 (다른 설정으로 원점 검색을 했을 수 있음)"
-        f = frames[a]
-        if not f["ccw"] - tol <= s["act"] <= f["ccw"] + f["stroke"] + tol:
-            return None, f"{a} 지금 위치 {s['act']:+d} pulse 가 기록 범위 밖"
-    return frames, rec.get("measured_at", "?")
 
 
 # ------------------------- 이동 -------------------------
@@ -309,21 +233,9 @@ def origin_search(axes):
         raise ScanAbort(f"원점 검색: {ex}")
 
 
-def save_range(frames: dict):
-    rec = {"measured_at": datetime.datetime.now().isoformat(timespec="seconds"),
-           "minus_pulse": {a: frames[a]["ccw"] for a in AXES},
-           "stroke_pulse": {a: frames[a]["stroke"] for a in AXES},
-           "note": "02_xy_scan 범위 탐색. 드라이브 원점 검색 좌표의 pulse. minus = -LIMIT 정지 위치 (좌표 0), "
-                   "x·y 행정 = 잰 값, z 행정 = 제원. 원점 완료가 꺼지면(전원을 껐다 켬) 쓰지 않는다"}
-    with open(RANGE_FILE, "w", encoding="utf-8") as f:
-        json.dump(rec, f, ensure_ascii=False, indent=2)
-
-
 def find_range(ctx: dict):
-    """원점 검색과 리미트 탐색으로 범위를 잡아 ctx["frames"] 와 RANGE_FILE 에 둔다.
+    """원점 검색과 리미트 탐색으로 범위를 잡아 ctx["frames"] 에 둔다.
     끝나면 z 는 Z_SAFE_MM, x 는 +LIMIT, y 는 -LIMIT 에 있다."""
-    if os.path.exists(RANGE_FILE):
-        os.remove(RANGE_FILE)               # 도중에 멈추면 다음 실행에서 처음부터 다시 탐색하도록
     ref, extra, zone = mc.STROKE_PULSE_REF, mm2p(SEARCH_EXTRA_MM), mm2p(SLOW_ZONE_MM)
     NEG, POS, CW, CCW = S.FFLAG_HWNEGALMT, S.FFLAG_HWPOSILMT, mc.CW, mc.CCW
     print(f"\n##### 범위 탐색 (원점 검색 {ORG_MM_S:g}, 리미트 {SLOW_MM_S:g}, 고속 {FAST_MM_S:g} mm/s) #####")
@@ -347,30 +259,19 @@ def find_range(ctx: dict):
     far = {a: r[a]["end"]["act"] for a in ("x", "y")}
     frames["x"] = {"ccw": near["x"], "stroke": far["x"] - near["x"]}
     frames["y"] = {"ccw": far["y"], "stroke": near["y"] - far["y"]}
-    save_range(frames)
     print("\n범위 (리미트 사이 행정, 제원과 차이): " + ", ".join(
         f"{a} {mm(frames[a]['stroke'])} mm ({(frames[a]['stroke'] - ref[a]) / PULSE_PER_MM:+.3f})" for a in ("x", "y")))
-    print(f"범위 기록: {RANGE_FILE}")
 
 
 def prepare(ctx: dict):
-    """범위 기록 다시 확인 -> #25 회전 방향 맞춤 (y, RAM 에만) -> 서보 ON
-    -> 범위 (기록 사용이면 z 를 Z_SAFE_MM 으로, 아니면 범위 탐색) -> 이번 범위로 격자 계획.
-    y 입력을 기다리는 동안 상태가 바뀌었을 수 있어 범위 기록을 한 번 더 확인한다."""
-    if ctx["frames"] is not None:
-        ctx["frames"], note = load_range()
-        if ctx["frames"] is None:
-            print(f"  범위 기록을 더는 쓸 수 없습니다 ({note}) -> 범위 탐색")
+    """#25 회전 방향 맞춤 (y, RAM 에만) -> 서보 ON -> 범위 탐색 -> 이번 범위로 격자 계획."""
     for a in AXES:
         if not mc.motion_dir_ok(a, write=True):
             raise ScanAbort(f"{a} #25 회전 방향 확인 실패")
     for a in AXES:
         if not mc.clear_error_if_any(BOARD_ID[a]) or not mc.servo_on(BOARD_ID[a]):
             raise ScanAbort(f"{a} 서보 ON 실패")
-    if ctx["frames"] is None:
-        find_range(ctx)
-    else:
-        move(ctx, {"z": mm2p(Z_SAFE_MM)}, Z_SPEED_MM_S, ACCDEC_MS, f"z: {Z_SAFE_MM:g} mm 로 (x·y 이동 전)")
+    find_range(ctx)
     plan, errors = build_plan(ctx["frames"])
     if errors:
         raise ScanAbort("; ".join(errors))
@@ -379,10 +280,18 @@ def prepare(ctx: dict):
 
 
 def park(ctx: dict):
-    """z 를 먼저 Z_SAFE_MM 으로 물린 뒤 x·y 를 동시에 PARK_MM 으로."""
-    move(ctx, {"z": mm2p(Z_SAFE_MM)}, Z_SPEED_MM_S, ACCDEC_MS, f"z 대기 위치로: {Z_SAFE_MM:g} mm")
-    move(ctx, {a: mm2p(PARK_MM[a]) for a in ("x", "y")}, TRAVEL_MM_S, TRAVEL_ACCDEC_MS,
-         f"x·y 대기 위치로: x {PARK_MM['x']:g}, y {PARK_MM['y']:g} mm (동시)")
+    """원점 센서 자리(위치 0)에서 축 가운데 쪽으로 PARK_MM 인 곳으로. z 를 먼저 물린 뒤 x·y 를 동시에 옮긴다.
+    드라이브가 리미트에서 되돌아 원점을 센서의 끝 쪽 경계에 잡았으면 리미트에 가까우므로 MARGIN_MM 안쪽까지만 간다
+    (원점 센서가 가까운 끝만. 반대쪽 끝에 가까운 목표는 좌표가 틀린 것이라 move 가 거부한다)."""
+    margin, u = mm2p(MARGIN_MM), {}
+    for a in AXES:
+        f = ctx["frames"][a]
+        v = -f["ccw"] + (1 if ORG_DIR[a] == mc.CCW else -1) * mm2p(PARK_MM)
+        u[a] = max(v, margin) if ORG_DIR[a] == mc.CCW else min(v, f["stroke"] - margin)
+    move(ctx, {"z": u["z"]}, Z_SPEED_MM_S, ACCDEC_MS, f"z 대기 위치로: 원점 센서 자리에서 {PARK_MM:g} mm 안쪽")
+    move(ctx, {a: u[a] for a in ("x", "y")}, TRAVEL_MM_S, TRAVEL_ACCDEC_MS,
+         f"x·y 대기 위치로: 원점 센서 자리에서 {PARK_MM:g} mm 안쪽 (동시)")
+    print("y 는 위쪽에 있습니다. 드라이브 전원을 끄면 내려올 수 있으니 브레이크가 잡는지 확인하기 전에는 끄지 마세요.")
 
 
 def check_point(ctx: dict, targets: dict) -> dict:
@@ -573,7 +482,7 @@ class ScanLog:
         self.save_meta()
 
 
-# ------------------------- 스캔 이동 (02 와 99_xy_scan_test 가 함께 쓴다) -------------------------
+# ------------------------- 스캔 이동 -------------------------
 def go_to_first(ctx: dict, first: dict):
     """스캔 시작 자리로: x·y 를 동시에 첫 점으로, 그다음 z 를 Z_POS_MM 으로."""
     move(ctx, first["u"], TRAVEL_MM_S, TRAVEL_ACCDEC_MS, f"x·y 첫 점({first['k']} 번)으로 (동시)")
@@ -640,8 +549,8 @@ def run(ctx: dict):
 
 def abort(ctx: dict, connected: list, message: str):
     with mc.hold_ctrl_c():          # 정지·기록 닫기가 Ctrl+C 를 또 눌러도 끊기지 않게
-        print(f"\n[중단] {message} -> 세 축 감속 정지")
-        mc.stop_all({a: BOARD_ID[a] for a in connected}, reraise=False)
+        mc.stop_all({a: BOARD_ID[a] for a in connected}, reraise=False)      # 정지 먼저, 출력은 그 뒤
+        print(f"\n[중단] {message} -> 세 축에 정지 명령을 보냄")
         if ctx.get("log"):
             ctx["log"].close("aborted", message)
         done, last = ctx["done_k"], len(ctx["plan"]["path"]) - 1
@@ -651,7 +560,7 @@ def abort(ctx: dict, connected: list, message: str):
             print(f"마지막으로 끝낸 점: {done} 번. 이어 하려면 RESUME_FILE = \"{ctx['record']}\" 로 실행하세요 "
                   "(같은 파일에 이어 저장합니다).")
         print("축은 지금 위치에 둡니다. z 가 AUT 쪽에 있을 수 있습니다 "
-              f"(다시 실행하면 z 부터 {Z_SAFE_MM:g} mm 로 물립니다. 전원을 껐다 켰으면 범위 탐색부터 합니다).")
+              "(다시 실행하면 z 원점 검색, 곧 AUT 에서 멀어지는 이동부터 합니다).")
 
 
 def open_vna(ctx: dict) -> bool:
@@ -680,17 +589,6 @@ def open_vna(ctx: dict) -> bool:
     print(f"  측정 데이터 파일: {sdata_bytes(plan, info) / 1e6:.0f} MB")
     print(f"  측정 포함 예상 시간: 약 {fmt_dur(left * per)} (스윕 시간 포함, 데이터 전송 시간 제외)")
     return True
-
-
-def check_range(ctx: dict):
-    """범위 기록을 쓸지 정해 ctx["frames"] 에 둔다 (None = 범위 탐색). 이동 없음."""
-    frames, note = load_range()
-    ctx["frames"] = frames
-    if frames is None:
-        print(f"  범위 탐색을 합니다 ({note}). 원점 검색(최대 {ORG_MM_S:g} mm/s)과 리미트 탐색으로 몇 분 걸립니다 "
-              "(y 원점 검색이 가장 김). x·y 가 리미트 끝까지 갑니다.")
-    else:
-        print(f"  범위 기록 사용 ({note} 측정): " + ", ".join(f"{a} 행정 {mm(frames[a]['stroke'])} mm" for a in AXES))
 
 
 def session():
@@ -734,7 +632,7 @@ def session():
         print("\n--- 사전 확인 (이동 없음) ---")
         if not all(precheck(a) for a in AXES):
             return
-        check_range(ctx)
+        print(f"  범위 탐색부터 합니다. 원점 검색(최대 {ORG_MM_S:g} mm/s)과 리미트 탐색으로 몇 분 걸리고, x·y 가 리미트 끝까지 갑니다.")
         if USE_VNA and not open_vna(ctx):
             return
         print("\n!! 모터가 움직입니다. 하드웨어 E-STOP 을 손에 두세요. 멈출 때는 Ctrl+C !!")

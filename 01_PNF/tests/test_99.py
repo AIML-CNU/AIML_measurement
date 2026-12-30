@@ -1,25 +1,25 @@
 ﻿# -*- coding: utf-8 -*-
-# 99_xy_scan_test 를 fake_drive 로 시험한다 (모터에 연결하지 않음). test_motion 의 run_session 을 쓴다.
+# test_99.py : 99_raster_step_scan_test 를 가짜 드라이브로 시험한다 (모터에 연결하지 않음).
 # 실행 (01_PNF 폴더에서): ..\.venv\Scripts\python.exe -X utf8 tests\test_99.py
-import sys, os, importlib
+import sys, os, ast, importlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_motion as tm
 import fake_drive as fd
 
 check, run_session, check_abort, common_ok = tm.check, tm.run_session, tm.check_abort, tm.common_ok
-M = "99_xy_scan_test"
+M = "99_raster_step_scan_test"
 
 mc = importlib.import_module("00_motion_common_pnf")
 fd.install(mc)                                   # 진짜 FAS 를 먼저 막은 뒤 불러온다
 t99 = importlib.import_module(M)
-scan = t99.scan
+scan = importlib.import_module("02_raster_step_scan")     # 99 와 비교할 02
 frames, plan, cfg = tm.plan_for(scan, {})       # 가짜 기계에서 범위 탐색 뒤의 02 격자
 # 시험은 이 설정으로 돈다 (파일 맨 위 설정을 바꿔도 시험 결과가 흔들리지 않게). 파일 설정 그대로는 맨 끝에서 돌린다.
 BASE = {"TEST_N": 5, "TEST_STEP_MM": None, "DRY_RUN": False}
 FILE_SETTINGS = {k: getattr(t99, k) for k in BASE}
 for k, v in BASE.items():
     setattr(t99, k, v)
-test, e = t99.build_test(plan)
+test, e = t99.build_test(frames)
 for k, v in FILE_SETTINGS.items():
     setattr(t99, k, v)
 assert not e
@@ -27,7 +27,6 @@ pp = mc.mm_to_pulse
 SLOW, FAST, TRAVEL, STEP, ZSPD = (pp(v) for v in (scan.SLOW_MM_S, scan.FAST_MM_S, scan.TRAVEL_MM_S,
                                                    scan.STEP_SPEED_MM_S, scan.Z_SPEED_MM_S))
 Z_SAFE = pp(scan.Z_SAFE_MM)
-PARK = {"x": pp(scan.PARK_MM["x"]), "y": pp(scan.PARK_MM["y"]), "z": Z_SAFE}
 STROKE = {a: frames[a]["stroke"] for a in "xyz"}
 
 
@@ -80,8 +79,7 @@ def check_search(name, sim):
     check(f"{name}: fast leg x+y at 20 mm/s, accel = decel = 300 ms",
           all(m["args"]["pps"] == FAST and m["args"]["accel_ms"] == m["args"]["decel_ms"] == scan.FAST_ACCDEC_MS
               for m in fl), [m["args"] for m in fl])
-    check(f"{name}: origin searches set the origin on x, y, z; range record written",
-          all(sim.axes[a].origin_ok for a in "xyz") and os.path.exists(sim.range_file))
+    check(f"{name}: origin searches set the origin on x, y, z", all(sim.axes[a].origin_ok for a in "xyz"))
 
 
 def check_grid(name, sim):
@@ -109,7 +107,8 @@ def check_grid(name, sim):
           steps == [7400] * 24 and [tgt(m) for m in grid] == want
           and all(m["args"]["accel_ms"] == m["args"]["decel_ms"] == scan.ACCDEC_MS for m in grid), steps)
     zt = [m["args"]["target_u"] for m in run_moves(sim) if m["axis"] == "z" and m["args"].get("pps") == ZSPD]
-    want_z = [Z_SAFE, plan["z_u"], Z_SAFE]
+    PARK = tm.home_park(sim, pp(scan.PARK_MM), pp(scan.MARGIN_MM), STROKE)
+    want_z = [Z_SAFE, plan["z_u"], PARK["z"]]
     check(f"{name}: z position moves = {[scan.mm(v) for v in want_z]} mm at Z_SPEED 5 mm/s", zt == want_z, zt)
     bad, _n = overlap_bad(sim)
     check(f"{name}: z never moves with x/y, grid steps one axis at a time", not bad, bad[:2])
@@ -119,7 +118,7 @@ def check_grid(name, sim):
     tail = [tgt(m) for m in mv[-3:]]
     snap = sim.snapshot()
     zl = [m for m in run_mots(sim) if m["axis"] == "z"][-1]
-    check(f"{name}: ends with z to Z_SAFE, then x+y to PARK (z finished first); all three there",
+    check(f"{name}: ends with z first, then x+y, 3 mm from the origin sensor position; all three there",
           tail == [("z", PARK["z"]), ("x", PARK["x"]), ("y", PARK["y"])] and zl["t1"] < mv[-2]["t"]
           and all(abs(snap[a]["u"] - PARK[a]) <= 50 and not snap[a]["moving"] for a in "xyz"),
           (tail, {a: snap[a]["u"] for a in "xyz"}))
@@ -130,29 +129,57 @@ def check_grid(name, sim):
 
 out_of = {}
 
+# ---------- 0. 99·01 은 혼자 실행되고, 99 의 스캔 설정은 02 와 같다 ----------
+def imported(path):
+    """소스가 불러오는 모듈 이름 (import 문과 import_module 호출)."""
+    names = set()
+    for n in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        if isinstance(n, ast.Import):
+            names |= {x.name for x in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            names.add(n.module)
+        elif isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) in ("import_module", "__import__"):
+            names.add(n.args[0].value if isinstance(n.args[0], ast.Constant) else "?")
+    return names
+
+
+for m in (M, "01_travel_range_test"):
+    own = {n for n in imported(os.path.join(tm.MOD, m + ".py")) if n not in sys.stdlib_module_names}
+    check(f"{m}: loads only 00_motion_common_pnf (no other numbered file)", own == {"00_motion_common_pnf"}, own)
+SAME = ("STEP_MM", "MARGIN_MM", "Z_POS_MM", "Z_SAFE_MM", "PARK_MM", "STEP_SPEED_MM_S", "SETTLE_S", "POS_TOL_MM",
+        "ACCDEC_MS", "TRAVEL_MM_S", "TRAVEL_ACCDEC_MS", "Z_SPEED_MM_S", "SLOW_MM_S", "FAST_MM_S", "FAST_ACCDEC_MS",
+        "SLOW_ZONE_MM", "SEARCH_EXTRA_MM", "MAX_SLOW_MM_S", "AXES")
+diff = {n: (getattr(t99, n), getattr(scan, n)) for n in SAME if getattr(t99, n) != getattr(scan, n)}
+check("99 scan settings are the same as in 02", not diff, diff)
+ORG = {"ORG_DIR": "ORG_DIR", "ORG_MM_S": "ORG_MM_S", "ORG_SEARCH_MM_S": "ORG_SEARCH_MM_S", "ORG_ACCDEC_MS": "ORG_ACCDEC_MS",
+       "ORG_BACK_MM": "ORG_BACK_MM", "ORG_BACKOFF_MM": "BACKOFF_MM"}
+diff = {n: (getattr(mc, n), getattr(scan, k)) for n, k in ORG.items() if getattr(mc, n) != getattr(scan, k)}
+check("origin search settings in 00_motion_common_pnf (used by 01, 99) are the same as in 02", not diff, diff)
+t01 = importlib.import_module("01_travel_range_test")
+check("01, 02, 99 end at the same distance from the origin sensor position", t01.PARK_MM == scan.PARK_MM == t99.PARK_MM == 3.0,
+      (t01.PARK_MM, scan.PARK_MM, t99.PARK_MM))
+check("99 full scan point count is the same as in 02", t99.full_scan_points() == len(plan["path"]), t99.full_scan_points())
+
 # ---------- 1. 전원을 켠 뒤 첫 실행: 범위 탐색 -> 5x5 ----------
-N1 = "first run (no record)"
+N1 = "first run"
 sim, out_of[N1] = run_session(M, dict(BASE))
 out = out_of[N1]
 common_ok(N1, sim)
-check(f"{N1}: finished and report printed, reason '범위 기록 없음'",
+check(f"{N1}: finished and report printed",
       "=== 이동 시험 완료 ===" in out and "=== 결과 ===" in out and "02 전체 스캔 15625 점의 이동 시간 환산" in out
-      and "범위 탐색을 합니다 (범위 기록 없음)" in out, out[-1500:])
+      and "범위 탐색부터 합니다" in out and "y 는 위쪽에 있습니다" in out, out[-1500:])
 check_search(N1, sim)
 check_grid(N1, sim)
 print("---- first run output tail ----")
 print("\n".join(out.splitlines()[-14:]))
 
-# ---------- 2. 같은 전원 상태로 다시: 범위 기록 사용 ----------
-N2 = "rerun (record used)"
+# ---------- 2. 같은 전원 상태로 다시: 범위 탐색을 다시 한다 ----------
+N2 = "rerun"
 sim, out_of[N2] = run_session(M, dict(BASE), sim=sim)
 out = out_of[N2]
 common_ok(N2, sim)
-mv = run_moves(sim)
-check(f"{N2}: '범위 기록 사용', no origin/limit search, no parameter write, first move z to Z_SAFE, finished",
-      "범위 기록 사용" in out and all(tm.kind_of(m) == "abs" for m in mv)
-      and not sim.calls("FAS_SetParameter", since=sim.t_start)
-      and tgt(mv[0]) == ("z", Z_SAFE) and "=== 이동 시험 완료 ===" in out, [tgt(m) for m in mv[:2]])
+check(f"{N2}: finished", "=== 이동 시험 완료 ===" in out, out[-800:])
+check_search(N2, sim)
 check_grid(N2, sim)
 
 # ---------- 3. 전원을 껐다 켬: 다시 범위 탐색 ----------
@@ -161,9 +188,8 @@ N3 = "after power cycle"
 sim, out_of[N3] = run_session(M, dict(BASE), sim=sim)
 out = out_of[N3]
 common_ok(N3, sim)
-check(f"{N3}: range search again (origin-done flag off), finished",
-      "원점 완료가 꺼져 있음" in out and any(tm.kind_of(m) == "org" for m in run_moves(sim))
-      and "=== 이동 시험 완료 ===" in out and all(sim.axes[a].origin_ok for a in "xyz"), out[-800:])
+check(f"{N3}: finished", "=== 이동 시험 완료 ===" in out, out[-800:])
+check_search(N3, sim)
 check_grid(N3, sim)
 
 # ---------- 4. z 가 AUT 쪽(60 mm)에서 시작, 전원을 다른 위치에서 켬 ----------
@@ -196,11 +222,11 @@ def commands(sim):
 
 
 sim2 = sim9 = None
-for case in ("first run (range search)", "rerun (record used)", "after power cycle"):
+for case in ("first run", "rerun", "after power cycle"):
     if case == "after power cycle":
         sim2.power_cycle()
         sim9.power_cycle()
-    sim2, out2 = run_session("02_xy_scan", {"USE_VNA": False, "STEP_MM": SAME_STEP}, sim=sim2)
+    sim2, out2 = run_session("02_raster_step_scan", {"USE_VNA": False, "STEP_MM": SAME_STEP}, sim=sim2)
     sim9, out9 = run_session(M, {**BASE, "TEST_N": same_n, "TEST_STEP_MM": SAME_STEP}, sim=sim9)
     c2, c9 = commands(sim2), commands(sim9)
     diff = next(((i, a, b) for i, (a, b) in enumerate(zip(c2, c9)) if a != b), None)
@@ -219,8 +245,7 @@ check("pos_error: partial report printed (point 0 checked)", "=== 지금까지 �
 
 sim, out = run_session(M, dict(BASE), faults=[{"kind": "interrupt", "move_axis": "x", "at_move": 1, "frac": 0.2}])
 check_abort("Ctrl+C while x and y origin-search together", sim, out, "Ctrl+C")
-check("Ctrl+C while searching: no report (nothing checked yet), no range record",
-      "지금까지 결과" not in out and not os.path.exists(sim.range_file), out[-500:])
+check("Ctrl+C while searching: no report (nothing checked yet)", "지금까지 결과" not in out, out[-500:])
 
 sim, out = run_session(M, dict(BASE), faults=[{"kind": "alarm", "axis": "y", "at_move": 6}])
 check_abort("alarm on y (first row change)", sim, out, "y 알람 비트가 켜짐")
@@ -245,54 +270,15 @@ check("DRY_RUN: no FAS call, no input()", sim.total_calls() == 0 and not sim.pro
 sim, out = run_session(M, {**BASE, "TEST_N": 30})
 check("TEST_N 30: refused before connecting", sim.total_calls() == 0 and "TEST_N 은 2 ~ 21" in out)
 
-# ---------- 8. 99_origin_search_test (원점 검색 입회 시험) ----------
-MO = "99_origin_search_test"
-sim, out = run_session(M, dict(BASE))                    # 범위 기록을 만들어 둔다
-had_record = os.path.exists(sim.range_file)
-for ax, n_conn in (("z", 1), ("y", 1), ("x", 1)):
-    sim, out = run_session(MO, {"AXIS": ax}, sim=sim)
-    name = f"origin search test {ax}"
-    common_ok(name, sim)
-    mots = run_mots(sim)
-    om = [m for m in mots if m["kind"] == "org"]
-    other = {m["axis"] for m in mots} - {ax}
-    calls_other = {e["axis"] for e in sim.calls(since=sim.t_start) if e["axis"] not in (None, ax)}
-    check(f"{name}: finished; starts 40 / 12 mm found the origin, 3 mm stopped at the limit; only {ax} touched",
-          "=== 원점 검색 시험 완료 ===" in out and [(m["end"], bool(m.get("origin_set"))) for m in om]
-          == [("done", True), ("done", True), ("limit", False)] and not other and not calls_other,
-          ([(m["end"], m.get("origin_set")) for m in om], other, calls_other))
-    near = scan.ORG_DIR[ax]
-    st = STROKE[ax]
-    far_u = [m["to_u"] if near == mc.CCW else st - m["to_u"] for m in mots if m["kind"] == "abs"]
-    check(f"{name}: every position move stays within 41 mm of the near end; origin searches at <= 3 mm/s",
-          max(far_u) <= pp(41.0) and all(m["pps"] <= pp(scan.ORG_MM_S) for m in om), (far_u, [m["pps"] for m in om]))
-    dist = [float(x) for x in __import__("re").findall(r"원점과 끝 사이 ([\d.]+) mm", out)]
-    check(f"{name}: origin-to-end distance printed twice and equal within 10 µm",
-          len(dist) == 2 and abs(dist[0] - dist[1]) <= 0.010 and "원점-끝 거리 차이" in out, dist)
-    if ax == "z":
-        check(f"{name}: 02 range record deleted at start", had_record and not os.path.exists(sim.range_file)
-              and "02 의 범위 기록을 지웠습니다" in out)
-sim, out = run_session(M, dict(BASE), sim=sim)
-check("99 after the origin search test: range search again (record deleted), finished",
-      "범위 기록 없음" in out and "=== 이동 시험 완료 ===" in out, out[-600:])
-sim, out = run_session(MO, {"AXIS": "y"})                 # 전원을 켠 직후 (y 의 #25 = 0)
-common_ok("origin search test y after power-on", sim)
-check("origin search test y after power-on: #25 set to 1 in RAM before servo on, finished",
-      [(e["axis"], e["args"]["value"]) for e in sim.calls("FAS_SetParameter") if e["args"]["no"] == 25] == [("y", 1)]
-      and "=== 원점 검색 시험 완료 ===" in out, out[-800:])
-sim, out = run_session(MO, {"AXIS": "y"}, wrong_dir=("y",))      # #25 를 1 로 써도 실제 회전이 반대인 y
-common_ok("origin search test, y really turns the other way", sim)
-ym = [m for m in sim.motions if m["axis"] == "y"]
-check("origin search test, y really turns the other way: first move decelerated within 1 mm past -LIMIT, no more move",
-      len(ym) == 1 and ym[0]["end"] == "movestop" and -pp(1.0) <= ym[0]["to_u"] <= 0
-      and "예상과 다른 리미트" in out and not sim.calls("FAS_EmergencyStop"),
-      ([(m["kind"], m["end"], m["to_u"]) for m in ym], out[-600:]))
-sim, out = run_session(MO, {"DRY_RUN": True})
-check("origin search test DRY_RUN: no FAS call", sim.total_calls() == 0 and "[DRY_RUN]" in out)
-sim, out = run_session(MO, {"START_MM": [1.0]})
-check("origin search test START_MM 1 mm refused before connecting", sim.total_calls() == 0 and "START_MM 은 2 ~ 60" in out)
+sim, out = run_session(M, {**BASE, "TEST_N": 21, "TEST_STEP_MM": 24.0})
+check("small grid larger than the stroke: refused before connecting", sim.total_calls() == 0 and "들지 않습니다" in out, out[-400:])
 
-# ---------- 9. 지금 파일 맨 위에 적힌 설정 그대로 ----------
+saved, mc.ORG_MM_S = mc.ORG_MM_S, 5.0
+sim, out = run_session(M, dict(BASE))
+mc.ORG_MM_S = saved
+check("origin search faster than 3 mm/s: refused before connecting", sim.total_calls() == 0 and "ORG_MM_S" in out, out[-400:])
+
+# ---------- 8. 지금 파일 맨 위에 적힌 설정 그대로 ----------
 print(f"[info] 99 file settings: {FILE_SETTINGS}")
 if FILE_SETTINGS["DRY_RUN"]:
     print("[info] DRY_RUN = True in the file: skipped the file-settings run")
