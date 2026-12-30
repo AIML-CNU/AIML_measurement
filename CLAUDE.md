@@ -8,15 +8,13 @@
 **작업 규칙·승인·안전 규칙은 모두 이 파일에 있다.** `01_PNF\CLAUDE.md`, `02_FSM\CLAUDE.md` 에는 제원, 측정값, 코드 설명만 적는다.
 그 시스템의 코드를 고치거나 실행하기 전에 읽는다 (충돌 방향, 리미트 위치, 아직 모르는 값이 거기 있다).
 
-## 작업 환경 (클라우드와 이 PC)
+## 작업 환경 (이 PC)
 
-- **코드 작업은 Claude Code 클라우드에서 하고, GitHub 의 `main` 을 기준으로 삼는다. 연구실 PC 의 폴더는 `main` 의 최신본을 받아 두는
-  로컬 저장소이고, 장비는 이 폴더에서만 돌린다** (사용자 결정).
-- 클라우드는 GitHub 에 있는 파일만 받는다. FASTECH 래퍼·DLL, `.venv`, `CLAUDE.local.md`, 장비 상태 기록, ZNA 설명서, Measurements 폴더는 거기 없다.
-  이것이 필요한 일은 PC 에서 한다. 클라우드에서는 드라이브·VNA 에 닿을 수 없으므로 모터·VNA 코드를 실행하지 않는다.
-- 클라우드에서 고친 것은 커밋해서 push 해야 남는다. 커밋·push 전에 사용자에게 묻는 규칙은 클라우드에서도 같다.
-- PC 에서는 저장소 폴더에서 `git pull --ff-only` 로 최신본을 받는다. PC 에서 고친 것이 있으면 먼저 사용자에게 알리고, 덮어쓰거나 버리지 않는다.
-- **클라우드에서 고친 코드를 장비에서 쓰기 전에, PC 로 받아 진짜 FASTECH 래퍼로 시험을 다시 돌린다.**
+- **코드 작업, 시험, 장비 실행은 모두 연구실 PC 의 로컬 저장소 폴더(이 파일이 있는 폴더)에서 한다. 클라우드 환경에서 진행하지 않는다**
+  (사용자 결정). 폴더의 전체 경로는 `CLAUDE.local.md` 에 적는다.
+- GitHub 저장소는 https://github.com/AIML-CNU/AIML_measurement 이다. 올리는 방법은 "GitHub (공개 저장소)" 에 있다.
+- 작업을 시작할 때 폴더에 커밋하지 않은 변경이 있는지 본다. 있으면 먼저 사용자에게 알리고, 덮어쓰거나 버리지 않는다.
+  GitHub 의 최신본은 `git pull --ff-only` 로 받는다.
 
 ## 작업 규칙
 
@@ -41,7 +39,7 @@
 - 코드를 고치면 그 시스템의 시험을, `00_Common` 을 고치면 두 시스템의 시험을 모두 돌린다. 실행은 그 시스템 폴더에서
   `..\.venv\Scripts\python.exe -X utf8 tests\<파일>` (PNF: test_motion.py, test_99.py, test_stop.py, test_zna.py. FSM: test_fsm_measure.py).
   시험은 실제 FASTECH 함수를 막고 돌므로 모터가 움직이지 않는다 (test_zna.py 는 드라이브 연결 함수만 막는다. 드라이브·ZNA 에 연결하지 않는다).
-- 클라우드(리눅스)에서는 `python3 -m pip install -r requirements.txt` 뒤 그 시스템 폴더에서 `python3 -X utf8 tests/<파일>` 로 돌린다.
+- FASTECH 래퍼가 없는 리눅스에서는 `python3 -m pip install -r requirements.txt` 뒤 그 시스템 폴더에서 `python3 -X utf8 tests/<파일>` 로 돌린다.
   FASTECH 래퍼가 없으면 시험이 `00_Common\tests\fake_fastech.py` 의 대체 모듈을 쓰고 [알림] 을 출력한다. 제어 코드가 FASTECH 이름을 새로 쓰면
   여기에도 넣는다 (PC 의 test_motion.py 가 진짜 래퍼와 이름·번호를 대조한다). PNF 시험은 실패해도 종료 코드가 0 이므로 "N/N passed" 를 본다.
 - 안전 확인을 바꾸면 그 확인을 지웠을 때 실패하는 시험도 함께 둔다.
@@ -256,6 +254,8 @@ pyvisa 의 기본 ResourceManager() 는 `C:\WINDOWS\system32\visa32.dll` (64-bit
 
 ## GitHub (공개 저장소)
 
+- **GitHub 반영은 사용자가 요청할 때만 하고, PR 을 만든 뒤 merge 한다** (사용자 결정). 순서: 작업 브랜치에 커밋 → push → `main` 으로 PR →
+  merge → 로컬 `main` 에서 `git pull --ff-only`. `main` 에 직접 push 하지 않는다. PR 전에 고친 시스템의 시험이 통과했는지 확인한다.
 - **GitHub 에 변경 내용을 구체적으로 적지 않는다** (사용자 결정: 아직 미완성이라 바뀔 것이 많다). 커밋 메시지는 "코드 정리" 처럼
   짧은 한 줄로 쓰고, PR·이슈·릴리스·README 에도 변경 이력을 적지 않는다. 무엇이 바뀌었는지는 대화에서 알린다.
   완성된 초안이 나온 뒤 사용자가 요청하면 그때 상세한 변경 이력을 작성한다.
